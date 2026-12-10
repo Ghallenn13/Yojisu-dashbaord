@@ -24,7 +24,6 @@ export default function BlockFrame({ block }: { block: Block }) {
           </span>
         )}
         <h2 className="text-sm font-semibold flex-1 truncate">{block.title}</h2>
-        {block.createdBy === "chat" && !editing && <span className="text-[10px] text-muted">créé via le chat</span>}
         {block.type === "chart" && (
           <div role="group" aria-label="Type de graphique" className="flex gap-0.5 rounded-lg bg-bg p-0.5">
             {KINDS.map(([k, l]) => (
