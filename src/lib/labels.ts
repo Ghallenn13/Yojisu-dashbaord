@@ -26,7 +26,7 @@ const STYLE = `Format de chaque étiquette (comme les étiquettes existantes de 
 - marque : épicerie uniquement, en majuscules (ex. "KIKKOMAN") ; "" pour l'alcool.
 - contenance : quantité d'UNE unité vendue, en litres ou kilos (0,72 pour 72 cl, 0,5 pour 500 g), null si inconnue ; unite : "L" ou "KG".
 - type : "alcool", "epicerie" ou "vaisselle".
-- boutique : false pour ce qui n'est pas vendu en boutique (formats restaurant : bidons ≥ 5 L, sacs ≥ 5 kg, produits de cuisine comme le saké de cuisine, frais, surgelés, consommables), sinon true.
+- boutique : false pour ce qui n'est pas vendu en boutique : formats restaurant (sauces et condiments ≥ 1 kg ou ≥ 1 L, riz et farines ≥ 5 kg, bidons, sachets portion), produits de cuisine (saké de cuisine…), frais, surgelés, consommables (baguettes jetables, emballages) ; sinon true.
 Ne rien inventer : ce qui n'est pas sur la ligne reste "".`;
 
 type Raw = Omit<Label, "prix" | "tva" | "ht" | "source"> & { pack?: number; ht?: number; tva?: number };
