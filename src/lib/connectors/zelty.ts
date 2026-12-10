@@ -4,7 +4,7 @@
 //   n'est téléchargé qu'une fois. Seule la journée en cours est relue (cache de 2 minutes).
 // - Montants Zelty en centimes ; heures prises telles quelles dans created_at (heure de Paris).
 import { env } from "../env";
-import { kvGet, kvSet } from "../store";
+import { kvGet, kvGetMany, kvSet } from "../store";
 
 type Json = Record<string, unknown>;
 
@@ -146,6 +146,8 @@ const round = (d: DaySummary): DaySummary => ({
 
 export const parisToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
 const addDays = (iso: string, n: number) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+// Journées terminées déjà lues par ce serveur (elles ne changent plus).
+const dayMem = new Map<string, DaySummary>();
 // v4 : modes, heures, TVA par taux et modes de règlement (export comptable).
 const dayKey = (iso: string) => `zelty:day:v4:${iso}`;
 
@@ -184,10 +186,13 @@ export async function getDays(from: string, to: string): Promise<Array<{ day: st
 
   const result = new Map<string, DaySummary>();
   const missing: string[] = [];
-  for (const d of wanted) {
-    if (d >= todayIso) continue;
-    const saved = await kvGet<DaySummary | null>(dayKey(d), null);
-    if (saved) result.set(d, saved); else missing.push(d);
+  // Journées terminées : d'abord la mémoire du serveur, puis une seule lecture groupée du stockage.
+  const past = wanted.filter((d) => d < todayIso);
+  const notInMem = past.filter((d) => !dayMem.has(d));
+  const saved = await kvGetMany<DaySummary>(notInMem.map(dayKey));
+  for (const d of past) {
+    const v = dayMem.get(d) ?? saved[dayKey(d)];
+    if (v) { result.set(d, v); dayMem.set(d, v); } else missing.push(d);
   }
 
   // Un seul téléchargement à la fois (plusieurs blocs se chargent en parallèle) :
@@ -218,6 +223,7 @@ export async function getDays(from: string, to: string): Promise<Array<{ day: st
     for (let d = start; d <= end; d = addDays(d, 1)) {
       const s = round(days.get(d) ?? emptyDay());
       result.set(d, s);
+      dayMem.set(d, s);
       await kvSet(dayKey(d), s);
     }
     await kvSet("zelty:sync", Date.now());

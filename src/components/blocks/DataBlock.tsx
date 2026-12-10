@@ -1,27 +1,51 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ResponsiveContainer, BarChart, Bar, LineChart, Line, AreaChart, Area, PieChart, Pie, Cell, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
-import type { Block } from "@/lib/blocks";
+import { supportsSort, type Block } from "@/lib/blocks";
 import type { DataResult } from "@/lib/data/sources";
 import { useHub } from "@/components/HubContext";
 
 const GOLD = "#D2AE5C";
 const PALETTE = ["#D2AE5C", "#8C7A4E", "#E0614A", "#A8C79A", "#5A5446", "#A9C4E8"];
+// Mémoire des réponses déjà reçues : changer de tri, de jour ou revenir sur une page est instantané.
+const memo = new Map<string, { at: number; data: DataResult }>();
+const FRESH_MS = 60_000;
+async function load(url: string): Promise<DataResult> {
+  const r = await fetch(url);
+  const d = (await r.json()) as DataResult;
+  memo.set(url.replace(/&fresh=1&t=\d+/, ""), { at: Date.now(), data: d });
+  return d;
+}
+
 const fmt = (n: number, unit: string) => `${n.toLocaleString("fr-FR")}${unit ? ` ${unit}` : ""}`;
 
 export default function DataBlock({ block }: { block: Block }) {
   const [data, setData] = useState<DataResult | null>(null);
   const { dataTick, viewDate, page } = useHub();
   const date = page === "accueil" ? viewDate : null;
+  const lastTick = useRef(dataTick);
 
   useEffect(() => {
     if (!block.source) return;
     let alive = true;
+    const base = `/api/data?source=${encodeURIComponent(block.source)}${block.period ? `&days=${block.period}` : ""}${date ? `&date=${date}` : ""}`;
+    const sortable = supportsSort(block.source);
+    const url = base + (sortable ? `&by=${block.sortBy ?? (/[?&]by=qty/.test(block.source) ? "qty" : "ca")}` : "");
+    const hit = memo.get(url);
+    if (hit) setData(hit.data); // affichage immédiat de ce qu'on a déjà
+    const forced = dataTick !== lastTick.current; // clic sur « Actualiser »
+    lastTick.current = dataTick;
     // Après « Actualiser », on garde l'ancien chiffre affiché le temps de recevoir le nouveau.
-    fetch(`/api/data?source=${encodeURIComponent(block.source)}${block.period ? `&days=${block.period}` : ""}${date ? `&date=${date}` : ""}${block.sortBy ? `&by=${block.sortBy}` : ""}${dataTick ? `&fresh=1&t=${dataTick}` : ""}`)
-      .then((r) => r.json())
-      .then((d) => alive && setData(d))
-      .catch(() => alive && setData({ kind: "empty", reason: "Erreur de chargement" }));
+    if (!hit || forced || Date.now() - hit.at > FRESH_MS) {
+      load(url + (forced ? `&fresh=1&t=${dataTick}` : ""))
+        .then((d) => alive && setData(d))
+        .catch(() => alive && !hit && setData({ kind: "empty", reason: "Erreur de chargement" }));
+    }
+    // Tops : prépare aussi l'autre tri pour que le bouton CA / Quantité soit instantané.
+    if (sortable) {
+      const other = base + `&by=${url.endsWith("by=ca") ? "qty" : "ca"}`;
+      if (!memo.has(other)) load(other).catch(() => {});
+    }
     return () => { alive = false; };
   }, [block.source, block.period, block.sortBy, dataTick, date]);
 

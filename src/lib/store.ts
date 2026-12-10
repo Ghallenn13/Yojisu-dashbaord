@@ -60,3 +60,19 @@ export async function kvList<T>(prefix: string): Promise<Array<{ key: string; va
     .filter(([k]) => k.startsWith(prefix))
     .map(([key, value]) => ({ key, value: value as T }));
 }
+
+/** Lit plusieurs clés en une seule requête (beaucoup plus rapide que des lectures une par une). */
+export async function kvGetMany<T>(keys: string[]): Promise<Record<string, T>> {
+  if (!keys.length) return {};
+  if (connected.supabase()) {
+    const out: Record<string, T> = {};
+    for (let i = 0; i < keys.length; i += 200) {
+      const { data, error } = await sb().from("kv").select("key,value").in("key", keys.slice(i, i + 200));
+      if (error) { console.error(`Supabase (lecture groupée) : ${error.message}`); return out; }
+      for (const r of data ?? []) out[r.key as string] = r.value as T;
+    }
+    return out;
+  }
+  const all = await readFile();
+  return Object.fromEntries(keys.filter((k) => k in all).map((k) => [k, all[k] as T]));
+}
