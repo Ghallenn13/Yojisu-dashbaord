@@ -5,7 +5,7 @@ import { btnGold, getJson } from "../ui";
 type Status = { me: { id: string; role: string }; users: Array<{ id: string; role: string }>; connections: Record<string, boolean>; model: string };
 type BIPEvent = Event & { prompt: () => Promise<void> };
 
-const LABELS: Record<string, string> = { claude: "Claude · API", zelty: "Zelty · caisse", supabase: "Supabase · base de données", drive: "Google Drive · factures", sheet: "Feuille des lignes de factures" };
+const LABELS: Record<string, string> = { claude: "Claude · API", zelty: "Zelty · caisse", supabase: "Supabase · base de données", drive: "Google Drive · dépôt des factures", sheet: "Feuille des factures (onglet Lignes)" };
 
 export default function SettingsTool() {
   const [s, setS] = useState<Status | null>(null);

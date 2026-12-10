@@ -16,7 +16,7 @@ export async function POST(req: Request) {
 
   const done: Array<{ name: string; link?: string }> = [];
   for (const f of files) {
-    if (f.size > 25 * 1024 * 1024) return NextResponse.json({ error: `${f.name} dépasse 25 Mo` }, { status: 413 });
+    if (f.size > 4 * 1024 * 1024) return NextResponse.json({ error: `${f.name} dépasse 4 Mo : envoie-le en PDF ou en photo plus légère.` }, { status: 413 });
     const up = await uploadToInbox(f.name, f.type || "application/octet-stream", Buffer.from(await f.arrayBuffer()));
     done.push({ name: f.name, link: up.link });
   }

@@ -16,11 +16,18 @@ Tout ce qui utilise Claude passe par **ta clé API** (crédits de la Console), j
 2. **SQL Editor › New query** : colle le contenu de `supabase/schema.sql`, puis **Run**.
 3. **Project Settings › API** : note l'**URL** et la clé **service_role** (secrète).
 
-### 2. Google (Drive + feuille des factures)
-1. Sur console.cloud.google.com : crée un projet, active **Google Drive API** et **Google Sheets API**.
-2. **IAM › Comptes de service** : crée un compte, puis **Clés › Ajouter une clé › JSON**. Garde ce fichier.
-3. Dans Google Drive, **partage** le dossier « A traiter » et la feuille des factures avec l'adresse e-mail du compte de service (droit « Éditeur »).
-4. Note l'ID du dossier et de la feuille (la longue suite de caractères dans leur URL).
+### 2. Google (dépôt des factures + lecture des prix)
+Le hub passe par un petit script Google qui tourne avec **ton** compte (pas de console Google Cloud à configurer).
+1. Va sur script.google.com › **Nouveau projet**, nomme-le « Yojis'u Hub ».
+2. Remplace tout le contenu par celui de `google-apps-script/hub-bridge.gs`.
+3. En haut du script, remplis les 3 valeurs :
+   - `SECRET` : une longue phrase secrète de ton choix (tu la remettras dans Vercel) ;
+   - `INBOX_FOLDER_ID` : l'ID du dossier « A traiter » (dans son URL, après `/folders/`) ;
+   - `SHEET_ID` : l'ID de la feuille des factures (dans son URL, entre `/d/` et `/edit`).
+4. **Déployer › Nouveau déploiement** › type **Application Web** :
+   - Exécuter en tant que : **Moi** ;
+   - Qui a accès : **Tout le monde** (le script refuse toute requête sans la phrase secrète).
+5. Autorise l'accès quand Google le demande, puis copie l'**URL de l'application Web** (elle se termine par `/exec`).
 
 > La feuille des factures doit avoir un onglet **Lignes** avec les colonnes :
 > `date | fournisseur | produit | unité | quantité | prix unitaire HT | source`.
@@ -31,7 +38,7 @@ Tout ce qui utilise Claude passe par **ta clé API** (crédits de la Console), j
 1. Crée un compte sur vercel.com avec ton compte GitHub.
 2. **Add New › Project** : choisis le dépôt `yojisu-hub`, puis **Deploy**.
 3. **Settings › Environment Variables** : ajoute chaque variable de `.env.example` avec tes vraies valeurs
-   (clé Claude, clé Zelty, Supabase, JSON du compte de service sur une seule ligne, ID Drive, mots de passe).
+   (clé Claude, clé Zelty, Supabase, URL et phrase secrète du script Google, mots de passe).
 4. **Deployments › Redeploy**. L'adresse de ton hub s'affiche (ex. `yojisu-hub.vercel.app`).
 
 ### 4. Installer l'app
