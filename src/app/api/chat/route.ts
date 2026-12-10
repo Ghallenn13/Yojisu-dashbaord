@@ -61,7 +61,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: "add_calendar_note",
     description: "Ajoute une note au calendrier partagé.",
-    input_schema: { type: "object", properties: { date: { type: "string", description: "AAAA-MM-JJ" }, text: { type: "string" }, visibility: { type: "string", enum: ["tous", "direction", "moi"] } }, required: ["date", "text"] },
+    input_schema: { type: "object", properties: { date: { type: "string", description: "AAAA-MM-JJ" }, text: { type: "string" }, visibility: { type: "string", enum: ["tous", "direction", "moi"] }, category: { type: "string", enum: ["reunion", "evenement", "urgent", "verifier"], description: "facultatif : réunion, évènement, urgent, à vérifier" } }, required: ["date", "text"] },
   },
   {
     name: "make_labels",
@@ -134,7 +134,8 @@ ${(blocks ?? []).map((b) => `- ${b.id} | ${b.type}${b.chart ? `/${b.chart}` : ""
         actions.push({ type: "remove_block", page: String(input.page ?? currentPage), id: String(input.id) });
       } else if (u.name === "add_calendar_note") {
         const notes = await kvGet<Array<Record<string, string>>>("notes:calendar", []);
-        notes.push({ id: crypto.randomUUID(), date: String(input.date), text: String(input.text), visibility: String(input.visibility ?? "tous"), author: user.id });
+        const category = ["reunion", "evenement", "urgent", "verifier"].includes(String(input.category)) ? String(input.category) : undefined;
+        notes.push({ id: crypto.randomUUID(), date: String(input.date), text: String(input.text), visibility: String(input.visibility ?? "tous"), author: user.id, ...(category ? { category } : {}) });
         await kvSet("notes:calendar", notes);
         actions.push({ type: "refresh", target: "calendar" });
       } else if (u.name === "make_labels") {

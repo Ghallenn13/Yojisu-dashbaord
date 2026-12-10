@@ -6,6 +6,7 @@ import { getDays, sumDays, parisToday, forgetToday, type DaySummary } from "../c
 import { getForecast } from "../connectors/weather";
 import { readInvoiceLines, readInvoiceTotals } from "../connectors/google";
 import { kvGet } from "../store";
+import { frShort, categoryOf } from "../notes";
 
 export type DataResult =
   | { kind: "kpi"; value: number; unit: string; hint?: string }
@@ -128,13 +129,16 @@ export async function getSource(source: string, opts: { fresh?: boolean } = {}):
     if (key === "contracts.upcoming") {
       const list = await kvGet<Array<{ name: string; end: string; status: string }>>("contracts", []);
       if (!list.length) return { kind: "empty", reason: "Aucun contrat enregistré" };
-      return { kind: "list", items: [...list].sort((a, b) => a.end.localeCompare(b.end)).slice(0, 6).map((c) => ({ label: c.name, value: c.end, tone: c.status === "à résilier" ? "warn" : undefined })) };
+      return { kind: "list", items: [...list].sort((a, b) => a.end.localeCompare(b.end)).slice(0, 6).map((c) => ({ label: c.name, value: frShort(c.end), tone: c.status === "à résilier" ? "warn" : undefined })) };
     }
     if (key === "calendar.next") {
-      const notes = await kvGet<Array<{ date: string; text: string; author: string }>>("notes:calendar", []);
-      const today = iso(new Date());
-      const next = notes.filter((n) => n.date >= today).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 6);
-      return next.length ? { kind: "list", items: next.map((n) => ({ label: n.text, value: `${n.date} · ${n.author}` })) } : { kind: "empty", reason: "Aucune note à venir" };
+      const notes = await kvGet<Array<{ date: string; text: string; author: string; category?: string; visibility?: string }>>("notes:calendar", []);
+      const today = parisToday();
+      const next = notes.filter((n) => n.date >= today && (n.visibility ?? "tous") === "tous").sort((a, b) => a.date.localeCompare(b.date)).slice(0, 6);
+      const tone = (c?: string) => (c === "urgent" ? "bad" : c === "verifier" ? "warn" : undefined);
+      return next.length
+        ? { kind: "list", items: next.map((n) => ({ label: `${categoryOf(n.category) ? `${categoryOf(n.category)!.label} · ` : ""}${n.text}`, value: `${frShort(n.date)} · ${n.author}`, tone: tone(n.category) })) }
+        : { kind: "empty", reason: "Aucune note à venir" };
     }
     return { kind: "empty", reason: `Source inconnue : ${key}` };
   } catch (e) {

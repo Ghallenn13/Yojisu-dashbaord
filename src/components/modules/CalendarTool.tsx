@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useHub } from "../HubContext";
 import { btnGold, getJson, input, pill, sendJson } from "../ui";
 import type { Note } from "@/app/api/notes/route";
+import { NOTE_CATEGORIES, NOTE_NEUTRAL, categoryOf, frShort, type NoteCategory } from "@/lib/notes";
 
 // Vacances scolaires zone B et jours fériés (à compléter chaque année).
 const FIXED: Record<string, string> = {
@@ -17,7 +18,7 @@ export default function CalendarTool() {
   const [month, setMonth] = useState(() => { const d = new Date(); d.setDate(1); return d; });
   const [notes, setNotes] = useState<Note[]>([]);
   const [contracts, setContracts] = useState<Array<{ name: string; end: string }>>([]);
-  const [form, setForm] = useState({ date: iso(new Date()), text: "", visibility: "tous" as Note["visibility"] });
+  const [form, setForm] = useState<{ date: string; text: string; visibility: Note["visibility"]; category?: NoteCategory }>({ date: iso(new Date()), text: "", visibility: "tous" });
 
   const load = () => {
     getJson<{ notes: Note[] }>("/api/notes").then((d) => setNotes(d.notes)).catch(() => {});
@@ -34,7 +35,7 @@ export default function CalendarTool() {
   async function add() {
     if (!form.text.trim()) return;
     await sendJson("/api/notes", "POST", form);
-    setForm({ ...form, text: "" });
+    setForm({ ...form, text: "", category: undefined });
     load();
   }
   async function remove(id: string) {
@@ -75,26 +76,47 @@ export default function CalendarTool() {
               >
                 <span className={`text-xs font-semibold ${today ? "text-gold" : closed ? "text-[#6f6858]" : ""}`}>{d.getDate()}</span>
                 {ev.map((e, i) => <span key={i} className={`text-[10px] leading-tight rounded px-1 py-0.5 ${e.c}`}>{e.t}</span>)}
-                {dayNotes.map((n) => <span key={n.id} className="text-[10px] leading-tight rounded px-1 py-0.5 bg-[#1e2a3a] text-[#a9c4e8]">{n.text} · {n.author}</span>)}
+                {dayNotes.map((n) => <span key={n.id} className={`text-[10px] leading-tight rounded px-1 py-0.5 ${categoryOf(n.category)?.chip ?? NOTE_NEUTRAL}`}>{n.text} · {n.author}</span>)}
               </button>
             );
           })}
+        </div>
+        <div className="flex flex-wrap gap-3 mt-3 text-xs text-muted" aria-label="Légende">
+          {NOTE_CATEGORIES.map((c) => <span key={c.id} className="flex items-center gap-1.5"><span className="size-2.5 rounded-full" style={{ background: c.dot }} />{c.label}</span>)}
+          <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-[#8c8574]" />Sans catégorie</span>
+          <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-gold" />Fin de contrat</span>
         </div>
       </div>
 
       <div className="flex-1 min-w-64 flex flex-col gap-3">
         <div className="text-sm font-semibold">Ajouter une note</div>
-        <label className="flex flex-col gap-1 text-xs text-muted">Date<input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className={input} /></label>
+        <label className="flex flex-col gap-1 text-xs text-muted">Date · {frShort(form.date)}<input type="date" lang="fr-FR" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className={input} /></label>
         <label className="flex flex-col gap-1 text-xs text-muted">Note<input value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} placeholder="Livraison décalée, privatisation…" className={input} /></label>
+        <div className="text-xs text-muted">Catégorie (facultatif)</div>
+        <div className="flex flex-wrap gap-1.5">
+          {NOTE_CATEGORIES.map((c) => (
+            <button
+              key={c.id}
+              onClick={() => setForm({ ...form, category: form.category === c.id ? undefined : c.id })}
+              aria-pressed={form.category === c.id}
+              className={`rounded-full px-3 min-h-9 text-xs flex items-center gap-1.5 border ${form.category === c.id ? `${c.chip} border-current` : "border-line-2 text-ink-2"}`}
+            >
+              <span className="size-2.5 rounded-full" style={{ background: c.dot }} />{c.label}
+            </button>
+          ))}
+        </div>
         <div className="text-xs text-muted">Visible par</div>
         <div className="flex gap-1.5">
           {(["tous", "direction", "moi"] as const).map((v) => <button key={v} onClick={() => setForm({ ...form, visibility: v })} className={pill(form.visibility === v)}>{{ tous: "Tout le monde", direction: "Direction", moi: "Moi" }[v]}</button>)}
         </div>
         <button onClick={add} className={btnGold}>Ajouter au calendrier</button>
-        <div className="text-sm font-semibold mt-3">Notes du {new Date(form.date).toLocaleDateString("fr-FR")}</div>
+        <div className="text-sm font-semibold mt-3">Notes du {frShort(form.date)}</div>
         {notes.filter((n) => n.date === form.date).map((n) => (
           <div key={n.id} className="flex gap-2 text-sm items-start">
-            <span className="flex-1">{n.text} <span className="text-xs text-muted">· {n.author} · {n.visibility}</span></span>
+            <span className="flex-1">
+              {categoryOf(n.category) && <span className={`text-[10px] rounded px-1.5 py-0.5 mr-1.5 ${categoryOf(n.category)!.chip}`}>{categoryOf(n.category)!.label}</span>}
+              {n.text} <span className="text-xs text-muted">· {n.author} · {n.visibility}</span>
+            </span>
             {(n.author === hub.user.id || hub.user.role === "admin") && <button onClick={() => remove(n.id)} className="text-muted text-xs" aria-label="Supprimer la note">×</button>}
           </div>
         ))}

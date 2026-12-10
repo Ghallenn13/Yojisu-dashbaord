@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { getUser } from "@/lib/session";
 import { kvGet, kvSet } from "@/lib/store";
+import { NOTE_CATEGORIES, type NoteCategory } from "@/lib/notes";
 
-export type Note = { id: string; date: string; text: string; visibility: "tous" | "direction" | "moi"; author: string };
+export type Note = { id: string; date: string; text: string; visibility: "tous" | "direction" | "moi"; author: string; category?: NoteCategory };
 
 // Notes du calendrier, filtrées selon qui peut les voir.
 export async function GET() {
@@ -16,10 +17,11 @@ export async function GET() {
 export async function POST(req: Request) {
   const user = await getUser();
   if (!user) return NextResponse.json({ error: "Non connecté" }, { status: 401 });
-  const { date, text, visibility } = (await req.json()) as Partial<Note>;
+  const { date, text, visibility, category } = (await req.json()) as Partial<Note>;
   if (!date || !text) return NextResponse.json({ error: "Date et texte requis" }, { status: 400 });
   const notes = await kvGet<Note[]>("notes:calendar", []);
-  notes.push({ id: crypto.randomUUID(), date, text: text.slice(0, 300), visibility: visibility ?? "tous", author: user.id });
+  const cat = NOTE_CATEGORIES.some((c) => c.id === category) ? category : undefined;
+  notes.push({ id: crypto.randomUUID(), date, text: text.slice(0, 300), visibility: visibility ?? "tous", author: user.id, ...(cat ? { category: cat } : {}) });
   await kvSet("notes:calendar", notes);
   return NextResponse.json({ ok: true });
 }
