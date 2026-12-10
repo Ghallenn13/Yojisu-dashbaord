@@ -20,7 +20,7 @@ type Hub = {
   undo: () => Promise<void>;
   applyActions: (actions: ChatAction[]) => void;
   refreshKey: Record<string, number>;
-  user: { id: string; role: "admin" | "direction" | "comptable" };
+  user: { id: string; role: "admin" | "direction" | "comptable"; open?: boolean };
 };
 
 const Ctx = createContext<Hub | null>(null);

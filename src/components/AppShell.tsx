@@ -51,14 +51,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         >
           {hub.editing ? "Terminer" : "Modifier la page"}
         </button>
-        <button
+        {!hub.user.open && <button
           onClick={async () => { await fetch("/api/logout", { method: "POST" }); location.href = "/login"; }}
           className="size-9 rounded-full bg-line text-gold text-sm uppercase"
           aria-label={`Se déconnecter (${hub.user.id})`}
           title={`${hub.user.id} · se déconnecter`}
         >
           {hub.user.id[0]}
-        </button>
+        </button>}
       </header>
 
       <div className="flex-1 flex">

@@ -1,6 +1,10 @@
 // Sessions signées (HMAC SHA-256) — compatible middleware (Edge) et Node.
 export type Role = "admin" | "direction" | "comptable";
-export type SessionUser = { id: string; role: Role };
+export type SessionUser = { id: string; role: Role; open?: boolean };
+
+/** Connexion désactivée par défaut. Mettre HUB_LOGIN=on dans Vercel pour la réactiver. */
+export const loginEnabled = () => process.env.HUB_LOGIN === "on";
+export const OPEN_USER: SessionUser = { id: "raphael", role: "admin", open: true };
 
 export const SESSION_COOKIE = "yojisu_session";
 
