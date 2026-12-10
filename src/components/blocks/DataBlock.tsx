@@ -4,6 +4,7 @@ import { ResponsiveContainer, BarChart, Bar, LineChart, Line, AreaChart, Area, P
 import { supportsSort, type Block } from "@/lib/blocks";
 import type { DataResult } from "@/lib/data/sources";
 import { useHub } from "@/components/HubContext";
+import Spinner from "@/components/Spinner";
 
 const GOLD = "#D2AE5C";
 const PALETTE = ["#D2AE5C", "#8C7A4E", "#E0614A", "#A8C79A", "#5A5446", "#A9C4E8"];
@@ -21,6 +22,7 @@ const fmt = (n: number, unit: string) => `${n.toLocaleString("fr-FR")}${unit ? `
 
 export default function DataBlock({ block }: { block: Block }) {
   const [data, setData] = useState<DataResult | null>(null);
+  const [loading, setLoading] = useState(false);
   const { dataTick, viewDate, page } = useHub();
   const date = page === "accueil" ? viewDate : null;
   const lastTick = useRef(dataTick);
@@ -37,10 +39,12 @@ export default function DataBlock({ block }: { block: Block }) {
     lastTick.current = dataTick;
     // Après « Actualiser », on garde l'ancien chiffre affiché le temps de recevoir le nouveau.
     if (!hit || forced || Date.now() - hit.at > FRESH_MS) {
+      setLoading(true);
       load(url + (forced ? `&fresh=1&t=${dataTick}` : ""))
         .then((d) => alive && setData(d))
-        .catch(() => alive && !hit && setData({ kind: "empty", reason: "Erreur de chargement" }));
-    }
+        .catch(() => alive && !hit && setData({ kind: "empty", reason: "Erreur de chargement" }))
+        .finally(() => alive && setLoading(false));
+    } else setLoading(false);
     // Tops : prépare aussi l'autre tri pour que le bouton CA / Quantité soit instantané.
     if (sortable) {
       const other = base + `&by=${url.endsWith("by=ca") ? "qty" : "ca"}`;
@@ -50,7 +54,16 @@ export default function DataBlock({ block }: { block: Block }) {
   }, [block.source, block.period, block.sortBy, dataTick, date]);
 
   if (!block.source) return <Empty reason="Aucune source choisie" />;
-  if (!data) return <div className="text-xs text-muted">Chargement…</div>;
+  if (!data) return <div className="h-full min-h-12 grid place-items-center"><Spinner size={26} /></div>;
+  return (
+    <div className="relative h-full">
+      {loading && <span className="absolute top-0 right-0 z-10"><Spinner label="Mise à jour" /></span>}
+      <DataView block={block} data={data} />
+    </div>
+  );
+}
+
+function DataView({ block, data }: { block: Block; data: DataResult }) {
   if (data.kind === "empty") return <Empty reason={data.reason} />;
 
   if (data.kind === "kpi") {
