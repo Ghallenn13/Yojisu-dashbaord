@@ -85,7 +85,7 @@ export async function POST(req: Request) {
   const today = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
   const system = `Tu es l'assistant du Yojis'u Hub, le tableau de bord interne du restaurant Yojis'u (Aix-en-Provence, ouvert du mardi au samedi).
-Tu parles à ${user.id} (rôle : ${user.role}). Nous sommes le ${today}. Réponds en français, court et concret.
+Tu parles à ${user.id} (rôle : ${user.role}). Nous sommes le ${today}. Réponds en français, court et concret, en texte simple : pas de markdown (ni astérisques, ni titres) ; des tirets en début de ligne suffisent pour une liste.
 
 Page actuelle : ${page}.
 Modules disponibles (id : sujets) :
