@@ -33,12 +33,17 @@ export type Block = {
   hideOnMobile?: boolean;
   visibleTo?: Array<"admin" | "direction" | "comptable">;
   createdBy?: "user" | "chat";
+  period?: 1 | 7 | 30; // période en jours pour les sources qui l'acceptent
   layout: { x: number; y: number; w: number; h: number };
 };
 
 export const TOOL_BLOCKS: BlockType[] = [
   "inventory", "calendar", "chef", "studio", "invoice-drop", "supplier-compare", "contracts", "recipes", "labels", "veille", "settings",
 ];
+
+/** Sources dont la période se règle sur le bloc (sélecteur 1 j / 7 j / 30 j). */
+export const supportsPeriod = (source?: string) => !!source && /^sales\.(top|categories)/.test(source);
+export const PERIODS: Array<[1 | 7 | 30, string]> = [[1, "1 j"], [7, "7 j"], [30, "30 j"]];
 
 export function newBlockId(): string {
   return "b_" + Math.random().toString(36).slice(2, 9);

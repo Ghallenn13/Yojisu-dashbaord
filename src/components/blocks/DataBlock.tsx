@@ -17,12 +17,12 @@ export default function DataBlock({ block }: { block: Block }) {
     if (!block.source) return;
     let alive = true;
     // Après « Actualiser », on garde l'ancien chiffre affiché le temps de recevoir le nouveau.
-    fetch(`/api/data?source=${encodeURIComponent(block.source)}${dataTick ? `&fresh=1&t=${dataTick}` : ""}`)
+    fetch(`/api/data?source=${encodeURIComponent(block.source)}${block.period ? `&days=${block.period}` : ""}${dataTick ? `&fresh=1&t=${dataTick}` : ""}`)
       .then((r) => r.json())
       .then((d) => alive && setData(d))
       .catch(() => alive && setData({ kind: "empty", reason: "Erreur de chargement" }));
     return () => { alive = false; };
-  }, [block.source, dataTick]);
+  }, [block.source, block.period, dataTick]);
 
   if (!block.source) return <Empty reason="Aucune source choisie" />;
   if (!data) return <div className="text-xs text-muted">Chargement…</div>;

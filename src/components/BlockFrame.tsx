@@ -1,5 +1,5 @@
 "use client";
-import type { Block, ChartKind } from "@/lib/blocks";
+import { PERIODS, supportsPeriod, type Block, type ChartKind } from "@/lib/blocks";
 import { useHub } from "./HubContext";
 import DataBlock from "./blocks/DataBlock";
 import NoteBlock from "./blocks/NoteBlock";
@@ -24,6 +24,23 @@ export default function BlockFrame({ block }: { block: Block }) {
           </span>
         )}
         <h2 className="text-sm font-semibold flex-1 truncate">{block.title}</h2>
+        {supportsPeriod(block.source) && (
+          <div role="group" aria-label="Période" className="flex gap-0.5 rounded-lg bg-bg p-0.5">
+            {PERIODS.map(([p, l]) => {
+              const current = block.period ?? 30;
+              return (
+                <button
+                  key={p}
+                  aria-pressed={current === p}
+                  onClick={() => hub.updateBlock(block.id, { period: p })}
+                  className={`rounded-md px-2 py-1 text-[11px] ${current === p ? "bg-gold text-bg font-semibold" : "text-muted"}`}
+                >
+                  {l}
+                </button>
+              );
+            })}
+          </div>
+        )}
         {block.type === "chart" && (
           <div role="group" aria-label="Type de graphique" className="flex gap-0.5 rounded-lg bg-bg p-0.5">
             {KINDS.map(([k, l]) => (

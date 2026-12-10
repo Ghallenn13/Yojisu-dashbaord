@@ -2,7 +2,7 @@
 // Une source renvoie toujours l'un des formats ci-dessous ; si un service
 // n'est pas encore connecté, elle renvoie "empty" avec la raison (jamais de faux chiffres).
 import { connected } from "../env";
-import { getDays, sumDays, parisToday, forgetToday, type DaySummary } from "../connectors/zelty";
+import { getDays, sumDays, parisToday, forgetToday, getCategories, categoryOfItem, CATEGORY_LABEL, type Category, type DaySummary } from "../connectors/zelty";
 import { getForecast } from "../connectors/weather";
 import { readInvoiceLines, readInvoiceTotals } from "../connectors/google";
 import { kvGet } from "../store";
@@ -49,7 +49,7 @@ async function salesQuery(params: URLSearchParams): Promise<DataResult> {
   return { kind: "series", points, unit: item ? "ventes" : "€" };
 }
 
-export async function getSource(source: string, opts: { fresh?: boolean } = {}): Promise<DataResult> {
+export async function getSource(source: string, opts: { fresh?: boolean; days?: number } = {}): Promise<DataResult> {
   if (opts.fresh) forgetToday();
   const [key, query] = source.split("?");
   try {
@@ -88,12 +88,30 @@ export async function getSource(source: string, opts: { fresh?: boolean } = {}):
         const hours = Array.from({ length: 14 }, (_, i) => i + 10);
         return { kind: "series", unit: last.day === today ? "commandes aujourd'hui" : `commandes · ${dayLabel(last.day)}`, points: hours.map((h) => ({ label: `${h}h`, value: last.s.hours[h] ?? 0 })) };
       }
-      if (key === "sales.top30") {
-        const total = sumDays(await getDays(shift(today, -29), today));
-        const items = Object.entries(total.items).sort((a, b) => b[1][1] - a[1][1]).slice(0, 8);
+      // Période réglable sur le bloc (1, 7 ou 30 jours) ; sinon ?days= dans la source ; sinon 30 jours.
+      const q = new URLSearchParams(query ?? "");
+      const days = [1, 7, 30, 90].includes(Number(opts.days)) ? Number(opts.days) : Number(q.get("days")) || 30;
+      const span = days === 1 ? "aujourd'hui" : `${days} jours`;
+      if (key === "sales.top30" || key === "sales.top") {
+        const cat = (q.get("cat") ?? "") as Category | "";
+        const total = sumDays(await getDays(shift(today, -(days - 1)), today));
+        const cats = cat ? await getCategories() : null;
+        const by = (q.get("by") ?? "ca") === "qty" ? 0 : 1;
+        const items = Object.entries(total.items)
+          .filter(([name]) => !cats || categoryOfItem(name, cats) === cat)
+          .sort((a, b) => b[1][by] - a[1][by])
+          .slice(0, Math.min(20, Number(q.get("n")) || 8));
         return items.length
-          ? { kind: "list", items: items.map(([label, [q, t]]) => ({ label: `${label} · ${q}`, value: `${Math.round(t)} €` })) }
-          : { kind: "empty", reason: "Aucun article vendu sur 30 jours" };
+          ? { kind: "list", items: items.map(([label, [n, t]]) => ({ label: `${label} · ${n}`, value: `${Math.round(t).toLocaleString("fr-FR")} €` })) }
+          : { kind: "empty", reason: `Aucune vente${cat ? ` en ${CATEGORY_LABEL[cat as Category]?.toLowerCase() ?? cat}` : ""} (${span})` };
+      }
+      if (key === "sales.categories") {
+        const total = sumDays(await getDays(shift(today, -(days - 1)), today));
+        const cats = await getCategories();
+        const sum: Partial<Record<Category, number>> = {};
+        for (const [name, [, t]] of Object.entries(total.items)) { const c = categoryOfItem(name, cats); sum[c] = (sum[c] ?? 0) + t; }
+        const points = (Object.entries(sum) as Array<[Category, number]>).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([c, v]) => ({ label: CATEGORY_LABEL[c], value: Math.round(v) }));
+        return points.length ? { kind: "series", unit: "€", points } : { kind: "empty", reason: `Aucune vente (${span})` };
       }
     }
     if (key === "weather.forecast") {
@@ -154,7 +172,10 @@ sales.modes.today | sales.modes.month : répartition sur place / à emporter / l
 sales.month.ca | sales.month.covers | sales.month.avg | sales.month.orders : chiffres du mois (kpi)
 sales.daily7 | sales.daily30 : CA par jour (series)
 sales.hourly : commandes par heure, aujourd'hui ou dernier jour travaillé (series)
-sales.top30 : top ventes 30 jours (list)
+sales.top30 : top ventes, tous articles (list)
+sales.top?cat=boissons | sales.top?cat=plats | sales.top?cat=entrees | sales.top?cat=desserts | sales.top?cat=boutique : top ventes d'une catégorie Zelty (list) ; ajouter &by=qty pour classer par quantité, &n=10 pour le nombre de lignes
+sales.categories : CA par catégorie (plats, boissons, desserts…) (series, idéal en anneau)
+→ Pour sales.top*, sales.top30 et sales.categories, la période se règle sur le bloc avec period = 1, 7 ou 30 (jours) : un sélecteur 1 j / 7 j / 30 j apparaît alors sur le bloc.
 sales.query?from=AAAA-MM-JJ&to=AAAA-MM-JJ&group=day|month&item=mot : ventes libres ; avec item = quantités vendues des articles contenant ce mot (series)
 weather.forecast : météo 7 jours (list)
 purchases.bySupplier : dépenses TTC par fournisseur sur 3 mois, d'après l'échéancier (series)
