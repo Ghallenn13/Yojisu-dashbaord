@@ -1,0 +1,36 @@
+# Déploie le hub sur Vercel à chaque modification de la branche main.
+# Secrets à créer dans GitHub (Settings › Secrets and variables › Actions) :
+#   VERCEL_TOKEN       token Vercel (Account Settings › Tokens)
+#   VERCEL_ORG_ID      ID de l'équipe Vercel
+#   VERCEL_PROJECT_ID  ID du projet Vercel
+name: Déploiement Vercel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: vercel-production
+  cancel-in-progress: true
+
+env:
+  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer l'outil Vercel
+        run: npm install --global vercel@latest
+      - name: Récupérer la configuration du projet
+        run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+      - name: Compiler
+        run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+      - name: Mettre en ligne
+        run: vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}
