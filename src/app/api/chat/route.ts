@@ -8,6 +8,7 @@ import { MODULES } from "@/lib/modules";
 import { getSource, SOURCE_CATALOG } from "@/lib/data/sources";
 import { kvGet, kvSet } from "@/lib/store";
 import type { Block } from "@/lib/blocks";
+import { labelsFromInvoice } from "@/lib/labels";
 
 export const maxDuration = 300;
 
@@ -17,7 +18,7 @@ export type ChatAction =
   | { type: "add_block"; page: string; block: Omit<Block, "id" | "layout"> & { w?: number; h?: number } }
   | { type: "update_block"; page: string; id: string; patch: Partial<Block> }
   | { type: "remove_block"; page: string; id: string }
-  | { type: "refresh"; target: "calendar" | "studio" };
+  | { type: "refresh"; target: "calendar" | "studio" | "labels" };
 
 const TOOLS: Anthropic.Tool[] = [
   {
@@ -61,6 +62,11 @@ const TOOLS: Anthropic.Tool[] = [
     name: "add_calendar_note",
     description: "Ajoute une note au calendrier partagé.",
     input_schema: { type: "object", properties: { date: { type: "string", description: "AAAA-MM-JJ" }, text: { type: "string" }, visibility: { type: "string", enum: ["tous", "direction", "moi"] } }, required: ["date", "text"] },
+  },
+  {
+    name: "make_labels",
+    description: "Prépare les étiquettes boutique à partir d'une facture fournisseur déjà traitée (historique des prix du Drive) : la plus récente du fournisseur, ou un numéro de facture précis. Affiche ensuite le tableau dans l'onglet boutique.",
+    input_schema: { type: "object", properties: { supplier: { type: "string", description: "fournisseur, ex. JFC" }, invoice: { type: "string", description: "numéro de facture, si précisé" } }, required: ["supplier"] },
   },
   {
     name: "add_studio_preset",
@@ -131,6 +137,16 @@ ${(blocks ?? []).map((b) => `- ${b.id} | ${b.type}${b.chart ? `/${b.chart}` : ""
         notes.push({ id: crypto.randomUUID(), date: String(input.date), text: String(input.text), visibility: String(input.visibility ?? "tous"), author: user.id });
         await kvSet("notes:calendar", notes);
         actions.push({ type: "refresh", target: "calendar" });
+      } else if (u.name === "make_labels") {
+        try {
+          const d = await labelsFromInvoice(String(input.supplier ?? ""), input.invoice ? String(input.invoice) : undefined);
+          const kept = d.labels.filter((l) => l.boutique);
+          if (currentPage !== "boutique" && visible.some((m) => m.id === "boutique")) { currentPage = "boutique"; actions.push({ type: "navigate", page: "boutique" }); }
+          actions.push({ type: "refresh", target: "labels" });
+          out = `${d.title} : ${kept.length} étiquettes prêtes sur ${d.labels.length} lignes (écartées : ${d.labels.filter((l) => !l.boutique).map((l) => l.nom).join(", ") || "aucune"}). Le tableau est affiché, l'utilisateur peut vérifier puis cliquer sur « Télécharger les étiquettes ».`;
+        } catch (e) {
+          out = e instanceof Error ? e.message : "échec";
+        }
       } else if (u.name === "add_studio_preset") {
         const presets = await kvGet<Array<Record<string, string>>>("studio:presets", []);
         presets.push({ id: crypto.randomUUID(), kind: String(input.kind), label: String(input.label), instruction: String(input.instruction), createdBy: "chat" });

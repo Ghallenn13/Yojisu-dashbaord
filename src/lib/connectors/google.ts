@@ -31,7 +31,7 @@ export async function uploadToInbox(name: string, mimeType: string, bytes: Buffe
   return bridge({ action: "upload", name, mimeType, data: bytes.toString("base64") });
 }
 
-export type InvoiceLine = { date: string; supplier: string; product: string; unit: string; unitPrice: number; source: string };
+export type InvoiceLine = { date: string; supplier: string; product: string; label: string; unit: string; unitPrice: number; invoice: string; source: string };
 
 /** Historique des prix relevés par tes scripts (feuille « Historique prix fournisseurs »). */
 export async function readInvoiceLines(): Promise<InvoiceLine[]> {
@@ -42,7 +42,9 @@ export async function readInvoiceLines(): Promise<InvoiceLine[]> {
       date: isoDate(r[0]),
       supplier: String(r[1]).trim(),
       product: String(r[2]).trim(),
+      label: String(r[3] ?? "").trim(),
       unit: String(r[4] ?? ""),
+      invoice: String(r[6] ?? "").trim(),
       unitPrice: num(r[5]),
       source: r[6] ? `facture ${r[6]}` : "facture Drive",
     }));
