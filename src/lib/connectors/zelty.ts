@@ -117,7 +117,9 @@ function addOrder(days: Map<string, DaySummary>, o: Json) {
     d.taxes[rate] = [cur[0] + (ttc - tva) * ratio, cur[1] + tva * ratio];
   }
   for (const t of (o.transactions ?? []) as Json[]) {
-    const method = String((t.method as Json)?.name ?? t.method_name ?? t.method ?? "Autre");
+    // Le nom du moyen de paiement n'est pas toujours fourni : on garde alors son numéro (#19862), traduit à l'export.
+    const named = typeof t.method === "string" ? t.method : (t.method as Json)?.name ?? t.method_name;
+    const method = named ? String(named) : t.id_transaction_method ? `#${t.id_transaction_method}` : "Autre";
     d.payments[method] = (d.payments[method] ?? 0) + num(t.price ?? t.amount) / 100;
   }
   const mode = String(o.mode ?? "autre");
@@ -148,8 +150,8 @@ export const parisToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Eu
 const addDays = (iso: string, n: number) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 // Journées terminées déjà lues par ce serveur (elles ne changent plus).
 const dayMem = new Map<string, DaySummary>();
-// v4 : modes, heures, TVA par taux et modes de règlement (export comptable).
-const dayKey = (iso: string) => `zelty:day:v4:${iso}`;
+// v5 : modes, heures, TVA par taux et modes de règlement (export comptable).
+const dayKey = (iso: string) => `zelty:day:v5:${iso}`;
 
 let todayCache: { at: number; day: string; value: DaySummary } | null = null;
 
@@ -339,3 +341,23 @@ export async function getClosures(from: string, to: string): Promise<Record<stri
   }
   return out;
 }
+
+// Noms des moyens de paiement (relevés dans la caisse) en secours si l'API ne donne pas la liste.
+const KNOWN_METHODS: Record<string, string> = { "19861": "Espèces", "19862": "CB", "19863": "Ticket restaurant", "20953": "CB manuel", "21331": "CB en ligne" };
+let methodsMem: Record<string, string> | null = null;
+
+/** Numéro → nom des moyens de paiement Zelty. */
+export async function getPaymentMethods(): Promise<Record<string, string>> {
+  if (methodsMem) return methodsMem;
+  const map: Record<string, string> = { ...KNOWN_METHODS };
+  for (const path of ["/transaction_methods", "/transactions/methods", "/payment_methods"]) {
+    try {
+      const res = await zeltyGet(path, {});
+      const list = (res.transaction_methods ?? res.methods ?? res.payment_methods ?? res.data ?? []) as Json[];
+      if (Array.isArray(list) && list.length) { for (const m of list) if (m.id && m.name) map[String(m.id)] = String(m.name); break; }
+    } catch { /* chemin suivant */ }
+  }
+  methodsMem = map;
+  return map;
+}
+export const methodName = (key: string, map: Record<string, string>) => (key.startsWith("#") ? map[key.slice(1)] ?? `Moyen n°${key.slice(1)}` : key === "Espèce" ? "Espèces" : key);

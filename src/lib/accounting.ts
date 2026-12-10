@@ -1,6 +1,6 @@
 // Export comptable mensuel (Excel) : ventes, CA, TVA par taux, modes de règlement, sans le détail des tickets.
 import ExcelJS from "exceljs";
-import { getDays, sumDays, getClosures, getCategories, categoryOfItem, CATEGORY_LABEL, parisToday, type Category } from "./connectors/zelty";
+import { getDays, sumDays, getClosures, getCategories, getPaymentMethods, methodName, categoryOfItem, CATEGORY_LABEL, parisToday, type Category } from "./connectors/zelty";
 
 const EUR = '#,##0.00 "€"';
 const MODE_LABEL: Record<string, string> = { eat_in: "Sur place", takeaway: "À emporter", delivery: "Livraison" };
@@ -20,11 +20,15 @@ export function monthRange(month: string): { from: string; to: string; label: st
 
 export async function buildAccountingXlsx(month: string): Promise<{ buffer: Buffer; filename: string }> {
   const { from, to, label } = monthRange(month);
-  const days = await getDays(from, to);
+  const rawDays = await getDays(from, to);
+  const names = await getPaymentMethods().catch(() => ({} as Record<string, string>));
+  // Moyens de paiement regroupés sous leur nom
+  const rename = (p: Record<string, number>) => { const o: Record<string, number> = {}; for (const [k, v] of Object.entries(p ?? {})) { const n = methodName(k, names); o[n] = (o[n] ?? 0) + v; } return o; };
+  const days = rawDays.map((d) => ({ ...d, s: { ...d.s, payments: rename(d.s.payments) } }));
   const total = sumDays(days);
   const [closures, cats] = await Promise.all([getClosures(from, to).catch(() => ({} as Record<string, { ttc: number; tva: number }>)), getCategories().catch(() => ({} as Record<string, Category>))]);
 
-  const rates = [...new Set(days.flatMap((d) => Object.keys(d.s.taxes ?? {})))].sort((a, b) => Number(a) - Number(b));
+  const rates = [...new Set(days.flatMap((d) => Object.keys(d.s.taxes ?? {})))].filter((r) => Math.abs(total.taxes[r]?.[0] ?? 0) >= 0.01).sort((a, b) => Number(a) - Number(b));
   const methods = Object.entries(total.payments).sort((a, b) => b[1] - a[1]).map(([k]) => k);
   const tva = Object.values(total.taxes).reduce((s, [, t]) => s + t, 0);
 
