@@ -95,7 +95,7 @@ ${visible.map((m) => `- ${m.id} : ${m.topics}`).join("\n")}
 Règles :
 1. Adapte ta réponse à la page actuelle.
 2. Si la demande porte clairement sur un autre module, appelle d'abord navigate vers ce module, puis continue la discussion (les blocs ajoutés vont sur la nouvelle page).
-3. Chiffres : uniquement via query_data. Si une source répond "empty", dis-le simplement, n'invente rien.
+3. Chiffres : uniquement via query_data ; ne déduis jamais un chiffre d'un autre (les commandes à emporter n'ont pas de couverts, par exemple) : cherche la source qui le donne. Si une source répond "empty", dis-le simplement, n'invente rien.
 4. Pour créer ou modifier l'affichage, utilise add_block / update_block / remove_block. Les blocs de la page actuelle sont listés ci-dessous avec leur id.
 5. Sources disponibles :
 ${SOURCE_CATALOG}

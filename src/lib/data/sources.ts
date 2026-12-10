@@ -57,6 +57,22 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
       if (!connected.zelty()) return { kind: "empty", reason: "Zelty pas encore connecté" };
       if (key === "sales.query") return salesQuery(new URLSearchParams(query));
       const today = parisToday();
+      // Depuis une heure donnée aujourd'hui : sales.today.since.covers?h=18 (aussi .ca, .orders)
+      if (key.startsWith("sales.today.since.")) {
+        const from = Math.max(0, Math.min(23, Number(new URLSearchParams(query ?? "").get("h")) || 18));
+        const d = (await getDays(today, today))[0].s;
+        const f = key.split(".")[3];
+        const sum = (arr: number[]) => arr.slice(from).reduce((a, b) => a + b, 0);
+        if (f === "covers") return { kind: "kpi", value: sum(d.hoursCovers), unit: "", hint: `depuis ${from}h` };
+        if (f === "orders") return { kind: "kpi", value: sum(d.hours), unit: "", hint: `depuis ${from}h` };
+        return { kind: "kpi", value: Math.round(sum(d.hoursCa)), unit: "€", hint: `depuis ${from}h` };
+      }
+      if (key === "sales.hours.today") {
+        const d = (await getDays(today, today))[0].s;
+        const items = d.hours.map((n, h) => ({ h, n })).filter((x) => x.n > 0)
+          .map(({ h, n }) => ({ label: `${h}h`, value: `${n} commande${n > 1 ? "s" : ""} · ${d.hoursCovers[h]} couverts · ${Math.round(d.hoursCa[h]).toLocaleString("fr-FR")} €` }));
+        return items.length ? { kind: "list", items } : { kind: "empty", reason: "Aucune commande aujourd'hui" };
+      }
       if (key.startsWith("sales.today.") || key.startsWith("sales.month.")) {
         const parts = key.split(".");
         const d = parts[1] === "today" ? (await getDays(today, today))[0].s : sumDays(await getDays(today.slice(0, 8) + "01", today));
@@ -86,7 +102,10 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
         const last = [...days].reverse().find(({ s: d }) => d.orders > 0);
         if (!last) return { kind: "empty", reason: "Aucune commande cette semaine" };
         const hours = Array.from({ length: 14 }, (_, i) => i + 10);
-        return { kind: "series", unit: last.day === today ? "commandes aujourd'hui" : `commandes · ${dayLabel(last.day)}`, points: hours.map((h) => ({ label: `${h}h`, value: last.s.hours[h] ?? 0 })) };
+        const m = new URLSearchParams(query ?? "").get("m") ?? "orders";
+        const arr = m === "covers" ? last.s.hoursCovers : m === "ca" ? last.s.hoursCa : last.s.hours;
+        const what = m === "covers" ? "couverts" : m === "ca" ? "€" : "commandes";
+        return { kind: "series", unit: last.day === today ? `${what} aujourd'hui` : `${what} · ${dayLabel(last.day)}`, points: hours.map((h) => ({ label: `${h}h`, value: Math.round(arr?.[h] ?? 0) })) };
       }
       // Période réglable sur le bloc (1, 7 ou 30 jours) ; sinon ?days= dans la source ; sinon 30 jours.
       const q = new URLSearchParams(query ?? "");
@@ -171,7 +190,9 @@ sales.today.surplace.ca | sales.today.surplace.orders | sales.today.emporter.ca 
 sales.modes.today | sales.modes.month : répartition sur place / à emporter / livraison, commandes et CA (list)
 sales.month.ca | sales.month.covers | sales.month.avg | sales.month.orders : chiffres du mois (kpi)
 sales.daily7 | sales.daily30 : CA par jour (series)
-sales.hourly : commandes par heure, aujourd'hui ou dernier jour travaillé (series)
+sales.hourly : commandes par heure, aujourd'hui ou dernier jour travaillé (series) ; sales.hourly?m=covers pour les couverts, ?m=ca pour le CA
+sales.hours.today : détail heure par heure du jour : commandes, couverts et CA (list)
+sales.today.since.covers?h=18 | sales.today.since.orders?h=18 | sales.today.since.ca?h=18 : total du jour depuis une heure donnée (kpi), ex. le service du soir
 sales.top30 : top ventes, tous articles (list)
 sales.top?cat=boissons | sales.top?cat=plats | sales.top?cat=entrees | sales.top?cat=formules | sales.top?cat=desserts | sales.top?cat=boutique : top ventes d'une catégorie Zelty (list) ; ajouter &by=qty pour classer par quantité, &n=10 pour le nombre de lignes
 sales.categories : CA par catégorie (plats, boissons, desserts…) (series, idéal en anneau)
