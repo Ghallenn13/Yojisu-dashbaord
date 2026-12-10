@@ -15,9 +15,10 @@ export type DaySummary = {
   covers: number;
   hours: number[]; // nombre de commandes par heure (0-23)
   items: Record<string, [number, number]>; // nom -> [quantité, CA €]
+  modes: Record<string, [number, number, number]>; // mode Zelty (eat_in, takeaway, delivery…) -> [commandes, CA €, couverts]
 };
 
-const emptyDay = (): DaySummary => ({ ca: 0, orders: 0, covers: 0, hours: Array(24).fill(0), items: {} });
+const emptyDay = (): DaySummary => ({ ca: 0, orders: 0, covers: 0, hours: Array(24).fill(0), items: {}, modes: {} });
 const num = (v: unknown): number => (typeof v === "number" ? v : typeof v === "string" ? Number(v) || 0 : 0);
 
 // ---------- file d'attente + reprise ----------
@@ -78,9 +79,14 @@ function addOrder(days: Map<string, DaySummary>, o: Json) {
   const day = created.slice(0, 10);
   if (!day) return;
   const d = days.get(day) ?? emptyDay();
-  d.ca += num((o.price as Json)?.final_amount_inc_tax) / 100;
+  const amount = num((o.price as Json)?.final_amount_inc_tax) / 100;
+  const seats = num(o.seats ?? o.covers);
+  d.ca += amount;
   d.orders += 1;
-  d.covers += num(o.seats ?? o.covers);
+  d.covers += seats;
+  const mode = String(o.mode ?? "autre");
+  const m = d.modes[mode] ?? [0, 0, 0];
+  d.modes[mode] = [m[0] + 1, m[1] + amount, m[2] + seats];
   const h = Number(created.slice(11, 13));
   if (h >= 0 && h < 24) d.hours[h] += 1;
   for (const it of (o.items ?? []) as Json[]) {
@@ -95,11 +101,13 @@ const round = (d: DaySummary): DaySummary => ({
   ...d,
   ca: Math.round(d.ca * 100) / 100,
   items: Object.fromEntries(Object.entries(d.items).map(([k, [q, t]]) => [k, [q, Math.round(t * 100) / 100]])),
+  modes: Object.fromEntries(Object.entries(d.modes).map(([k, [n, t, c]]) => [k, [n, Math.round(t * 100) / 100, c]])),
 });
 
 export const parisToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
 const addDays = (iso: string, n: number) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-const dayKey = (iso: string) => `zelty:day:v1:${iso}`;
+// v2 : ajoute la répartition par mode (sur place / à emporter / livraison).
+const dayKey = (iso: string) => `zelty:day:v2:${iso}`;
 
 let todayCache: { at: number; day: string; value: DaySummary } | null = null;
 
@@ -188,6 +196,10 @@ export function sumDays(list: Array<{ s: DaySummary }>): DaySummary {
     for (const [k, [q, t]] of Object.entries(s.items)) {
       const cur = out.items[k] ?? [0, 0];
       out.items[k] = [cur[0] + q, cur[1] + t];
+    }
+    for (const [k, [n, t, c]] of Object.entries(s.modes ?? {})) {
+      const cur = out.modes[k] ?? [0, 0, 0];
+      out.modes[k] = [cur[0] + n, cur[1] + t, cur[2] + c];
     }
   }
   return out;

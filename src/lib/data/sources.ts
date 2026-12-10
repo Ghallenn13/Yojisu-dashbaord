@@ -19,6 +19,10 @@ const DAY = ["dim", "lun", "mar", "mer", "jeu", "ven", "sam"];
 const shift = (isoDay: string, n: number) => { const d = new Date(isoDay + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const dayLabel = (isoDay: string) => { const d = new Date(isoDay + "T12:00:00Z"); return `${DAY[d.getUTCDay()]} ${d.getUTCDate()}`; };
 
+// Modes de vente Zelty.
+const MODE_KEYS: Record<string, string[]> = { surplace: ["eat_in"], emporter: ["takeaway"], livraison: ["delivery"] };
+const MODE_LABEL: Record<string, string> = { eat_in: "Sur place", takeaway: "À emporter", delivery: "Livraison" };
+
 function kpi(s: DaySummary, f: string): DataResult {
   if (f === "covers") return { kind: "kpi", value: s.covers, unit: "" };
   if (f === "orders") return { kind: "kpi", value: s.orders, unit: "" };
@@ -52,12 +56,23 @@ export async function getSource(source: string, opts: { fresh?: boolean } = {}):
       if (!connected.zelty()) return { kind: "empty", reason: "Zelty pas encore connecté" };
       if (key === "sales.query") return salesQuery(new URLSearchParams(query));
       const today = parisToday();
-      if (key.startsWith("sales.today.")) {
-        const [{ s: d }] = await getDays(today, today);
-        return kpi(d, key.split(".")[2]);
+      if (key.startsWith("sales.today.") || key.startsWith("sales.month.")) {
+        const parts = key.split(".");
+        const d = parts[1] === "today" ? (await getDays(today, today))[0].s : sumDays(await getDays(today.slice(0, 8) + "01", today));
+        // sales.today.ca  ou  sales.today.surplace.ca / sales.today.emporter.orders / sales.month.livraison.ca …
+        if (parts.length === 4) {
+          const modes = MODE_KEYS[parts[2]];
+          if (!modes) return { kind: "empty", reason: `Mode inconnu : ${parts[2]}` };
+          const [orders, ca, covers] = modes.reduce((acc, m) => { const v = d.modes?.[m] ?? [0, 0, 0]; return [acc[0] + v[0], acc[1] + v[1], acc[2] + v[2]]; }, [0, 0, 0]);
+          return kpi({ ...d, orders, ca, covers }, parts[3]);
+        }
+        return kpi(d, parts[2]);
       }
-      if (key.startsWith("sales.month.")) {
-        return kpi(sumDays(await getDays(today.slice(0, 8) + "01", today)), key.split(".")[2]);
+      if (key === "sales.modes.today" || key === "sales.modes.month") {
+        const d = key.endsWith("today") ? (await getDays(today, today))[0].s : sumDays(await getDays(today.slice(0, 8) + "01", today));
+        const items = Object.entries(d.modes ?? {}).sort((a, b) => b[1][1] - a[1][1])
+          .map(([m, [n, ca]]) => ({ label: `${MODE_LABEL[m] ?? m} · ${n} commande${n > 1 ? "s" : ""}`, value: `${Math.round(ca).toLocaleString("fr-FR")} €` }));
+        return items.length ? { kind: "list", items } : { kind: "empty", reason: "Aucune commande" };
       }
       if (key === "sales.daily7" || key === "sales.daily30") {
         const n = key === "sales.daily7" ? 7 : 30;
@@ -130,6 +145,8 @@ export async function getSource(source: string, opts: { fresh?: boolean } = {}):
 /** Liste lisible des sources, donnée au chat pour qu'il sache quoi brancher. */
 export const SOURCE_CATALOG = `
 sales.today.ca | sales.today.covers | sales.today.avg | sales.today.orders : chiffres du jour en cours (kpi)
+sales.today.surplace.ca | sales.today.surplace.orders | sales.today.emporter.ca | sales.today.emporter.orders | sales.today.livraison.ca … (aussi .covers et .avg) : chiffres du jour par mode de vente Zelty (kpi) ; mêmes clés avec sales.month.* pour le mois
+sales.modes.today | sales.modes.month : répartition sur place / à emporter / livraison, commandes et CA (list)
 sales.month.ca | sales.month.covers | sales.month.avg | sales.month.orders : chiffres du mois (kpi)
 sales.daily7 | sales.daily30 : CA par jour (series)
 sales.hourly : commandes par heure, aujourd'hui ou dernier jour travaillé (series)
