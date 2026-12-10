@@ -15,12 +15,16 @@ export async function POST(req: Request) {
   if (!user) return NextResponse.json({ error: "Non connecté" }, { status: 401 });
   if (!connected.claude()) return NextResponse.json({ error: "Clé API Claude non configurée." }, { status: 503 });
 
-  const c = (await req.json()) as { type: string; ingredients: string; maxCost: string; time: string; style: string; avoid: string; extra: string };
+  const c = (await req.json()) as { type: string; context?: string; ingredients: string; maxCost: string; time: string; style: string; avoid: string; extra: string };
   const rated = await kvGet<Rated[]>("chef:ideas", []);
   const memory = rated.filter((r) => r.rating).slice(-20).map((r) => `- ${r.name} : ${r.rating}/5 ${r.comment ? `(« ${r.comment} »)` : ""}`).join("\n");
 
   const system = `Tu es le chef créatif de Yojis'u, restaurant d'inspiration japonaise à Aix-en-Provence (cuisine simple le midi, izakaya, boutique-épicerie). Tu proposes des créations réalisables en service, avec des produits accessibles chez Metro ou Promocash. Réponds uniquement en JSON.`;
   const prompt = `Crée 3 propositions de type « ${c.type} ».
+${c.context?.trim() ? `Ce que le chef a en tête (c'est la consigne principale, pars de là) :
+« ${c.context.trim().slice(0, 2000)} »
+
+` : ""}Si une contrainte ci-dessous n'est pas précisée, choisis toi-même ce qui sert le mieux l'idée. Propose 3 directions vraiment différentes.
 Ingrédients à utiliser : ${c.ingredients || "libre"}
 Coût matière maximum par portion : ${c.maxCost || "non précisé"}
 Temps en service : ${c.time || "non précisé"}

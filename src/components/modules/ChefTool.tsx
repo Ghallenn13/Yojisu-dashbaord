@@ -7,7 +7,8 @@ type Rated = { name: string; type: string; rating: number; comment: string; idea
 
 export default function ChefTool() {
   const [type, setType] = useState("Cocktail");
-  const [f, setF] = useState({ ingredients: "", maxCost: "", time: "", style: "Yojis'u", avoid: "", extra: "" });
+  const [f, setF] = useState({ context: "", ingredients: "", maxCost: "", time: "", style: "Yojis'u", avoid: "", extra: "" });
+  const [showConstraints, setShowConstraints] = useState(false);
   const [ideas, setIdeas] = useState<Idea[]>([]);
   const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -30,7 +31,20 @@ export default function ChefTool() {
         <div className="flex gap-1 rounded-lg bg-bg p-1">
           {["Plat", "Cocktail", "Dessert"].map((t) => <button key={t} onClick={() => setType(t)} className={`flex-1 rounded-md min-h-10 text-sm ${type === t ? "bg-gold text-bg font-semibold" : "text-muted"}`}>{t}</button>)}
         </div>
-        {([["ingredients", "Ingrédients à utiliser", "hojicha, yuzu…"], ["maxCost", "Coût matière max", "ex. 2,50 €"], ["time", "Temps en service", "ex. 2 min"], ["avoid", "À éviter", "gluten, matériel absent…"], ["extra", "Précisions", "sans alcool possible…"]] as const).map(([k, l, ph]) => (
+        <label className="flex flex-col gap-1 text-xs text-muted">
+          Ton idée, ton contexte
+          <textarea
+            value={f.context}
+            onChange={(e) => setF({ ...f, context: e.target.value })}
+            rows={6}
+            placeholder={"Écris librement : l'envie, l'occasion, ce qui manque à la carte…\nex. « Un cocktail chaud pour la terrasse en janvier, qui rappelle le thé du soir au Japon, servi vite au comptoir. »"}
+            className={input + " min-h-36 py-2 leading-relaxed resize-y"}
+          />
+        </label>
+        <button onClick={() => setShowConstraints(!showConstraints)} aria-expanded={showConstraints} className="text-left text-xs text-gold">
+          {showConstraints ? "▾" : "▸"} Contraintes précises (facultatif)
+        </button>
+        {showConstraints && ([["ingredients", "Ingrédients à utiliser", "hojicha, yuzu…"], ["maxCost", "Coût matière max", "ex. 2,50 €"], ["time", "Temps en service", "ex. 2 min"], ["avoid", "À éviter", "gluten, matériel absent…"], ["extra", "Précisions", "sans alcool possible…"]] as const).map(([k, l, ph]) => (
           <label key={k} className="flex flex-col gap-1 text-xs text-muted">{l}<input value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} placeholder={ph} className={input} /></label>
         ))}
         <div className="flex gap-1.5 flex-wrap">{["Yojis'u", "Izakaya", "Hiver", "Boutique"].map((s) => <button key={s} onClick={() => setF({ ...f, style: s })} className={pill(f.style === s)}>{s}</button>)}</div>
