@@ -172,9 +172,14 @@ function today(): Promise<DaySummary> {
 }
 
 async function loadToday(day: string): Promise<DaySummary> {
+  // Journée en cours = tickets déjà clôturés (Z fait) + fermés pas encore clôturés + encore ouverts.
+  // Chaque ticket n'est compté qu'une fois, quel que soit l'endroit où Zelty le range.
   const days = new Map<string, DaySummary>();
-  for (const o of await listOrders({ noz: "1" })) addOrder(days, o);
-  for (const o of await listOrders({ opened: "1" })) addOrder(days, o);
+  const seen = new Set<string>();
+  const add = (list: Json[]) => { for (const o of list) { const id = String(o.id ?? ""); if (id && seen.has(id)) continue; if (id) seen.add(id); addOrder(days, o); } };
+  add(await listOrders({ from: day, to: day }));
+  add(await listOrders({ noz: "1" }));
+  add(await listOrders({ opened: "1" }));
   const value = round(days.get(day) ?? emptyDay());
   todayCache = { at: Date.now(), day, value };
   return value;
