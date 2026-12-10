@@ -196,7 +196,7 @@ sales.today.since.covers?h=18 | sales.today.since.orders?h=18 | sales.today.sinc
 sales.top30 : top ventes, tous articles (list)
 sales.top?cat=boissons | sales.top?cat=plats | sales.top?cat=entrees | sales.top?cat=formules | sales.top?cat=desserts | sales.top?cat=boutique : top ventes d'une catégorie Zelty (list) ; ajouter &by=qty pour classer par quantité, &n=10 pour le nombre de lignes
 sales.categories : CA par catégorie (plats, boissons, desserts…) (series, idéal en anneau)
-→ Pour sales.top*, sales.top30 et sales.categories, la période se règle sur le bloc avec period = 1, 7 ou 30 (jours) : un sélecteur 1 j / 7 j / 30 j apparaît alors sur le bloc.
+→ Pour sales.top*, sales.top30 et sales.categories, la période se fixe avec period = 1 (jour), 7 (semaine) ou 30 (mois) ; « top boissons de la semaine » = period 7, sans sélecteur. Ajoute period_picker = true seulement si l'utilisateur demande un sélecteur.
 sales.query?from=AAAA-MM-JJ&to=AAAA-MM-JJ&group=day|month&item=mot : ventes libres ; avec item = quantités vendues des articles contenant ce mot (series)
 weather.forecast : météo 7 jours (list)
 purchases.bySupplier : dépenses TTC par fournisseur sur 3 mois, d'après l'échéancier (series)

@@ -33,7 +33,8 @@ export type Block = {
   hideOnMobile?: boolean;
   visibleTo?: Array<"admin" | "direction" | "comptable">;
   createdBy?: "user" | "chat";
-  period?: 1 | 7 | 30; // période en jours pour les sources qui l'acceptent
+  period?: 1 | 7 | 30; // période fixe en jours pour les sources qui l'acceptent
+  periodPicker?: boolean; // sélecteur 1 j / 7 j / 30 j affiché seulement si demandé
   layout: { x: number; y: number; w: number; h: number };
 };
 

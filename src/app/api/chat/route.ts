@@ -40,7 +40,8 @@ const TOOLS: Anthropic.Tool[] = [
         page: { type: "string" }, type: { type: "string", enum: ["kpi", "chart", "list", "note", "shortcut"] },
         title: { type: "string" }, source: { type: "string" }, chart: { type: "string", enum: ["bars", "line", "area", "donut"] },
         text: { type: "string" }, href: { type: "string" }, w: { type: "number", description: "largeur sur 12 colonnes" }, h: { type: "number" },
-        period: { type: "number", enum: [1, 7, 30], description: "période en jours, pour les sources sales.top*, sales.top30 et sales.categories" },
+        period: { type: "number", enum: [1, 7, 30], description: "période fixe en jours (sources sales.top*, sales.top30, sales.categories) : 1 = jour, 7 = semaine, 30 = mois" },
+        period_picker: { type: "boolean", description: "true UNIQUEMENT si l'utilisateur demande explicitement un sélecteur 1 j / 7 j / 30 j sur le bloc" },
       },
       required: ["page", "type", "title"],
     },
@@ -50,7 +51,7 @@ const TOOLS: Anthropic.Tool[] = [
     description: "Modifie un bloc existant (titre, type de graphique, source, taille via w/h).",
     input_schema: {
       type: "object",
-      properties: { page: { type: "string" }, id: { type: "string" }, title: { type: "string" }, chart: { type: "string", enum: ["bars", "line", "area", "donut"] }, source: { type: "string" }, w: { type: "number" }, h: { type: "number" }, period: { type: "number", enum: [1, 7, 30] } },
+      properties: { page: { type: "string" }, id: { type: "string" }, title: { type: "string" }, chart: { type: "string", enum: ["bars", "line", "area", "donut"] }, source: { type: "string" }, w: { type: "number" }, h: { type: "number" }, period: { type: "number", enum: [1, 7, 30] }, period_picker: { type: "boolean" } },
       required: ["page", "id"],
     },
   },
@@ -126,13 +127,15 @@ ${(blocks ?? []).map((b) => `- ${b.id} | ${b.type}${b.chart ? `/${b.chart}` : ""
       } else if (u.name === "query_data") {
         out = JSON.stringify(await getSource(String(input.source)));
       } else if (u.name === "add_block") {
-        const { page: p, w, h, ...rest } = input;
+        const { page: p, w, h, period_picker, ...rest } = input;
         const block = { ...(rest as unknown as Omit<Block, "id" | "layout">), createdBy: "chat" as const, w: Number(w) || 6, h: Number(h) || 5 };
         if (block.period) block.period = Number(block.period) as Block["period"];
+        if (String(period_picker) === "true") (block as { periodPicker?: boolean }).periodPicker = true;
         actions.push({ type: "add_block", page: String(p ?? currentPage), block });
       } else if (u.name === "update_block") {
-        const { page: p, id, ...patch } = input;
-        actions.push({ type: "update_block", page: String(p ?? currentPage), id: String(id), patch: patch as Partial<Block> });
+        const { page: p, id, period_picker, ...patch } = input;
+        const fixed = { ...patch, ...(period_picker !== undefined ? { periodPicker: String(period_picker) === "true" } : {}) };
+        actions.push({ type: "update_block", page: String(p ?? currentPage), id: String(id), patch: fixed as Partial<Block> });
       } else if (u.name === "remove_block") {
         actions.push({ type: "remove_block", page: String(input.page ?? currentPage), id: String(input.id) });
       } else if (u.name === "add_calendar_note") {

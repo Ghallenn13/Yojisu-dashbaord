@@ -1,7 +1,7 @@
 "use client";
 // Barre de chat en bas de chaque page. Elle connaît l'onglet affiché
 // et peut changer d'onglet toute seule si on parle d'autre chose.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MODULES } from "@/lib/modules";
 import { useHub } from "./HubContext";
 
@@ -15,6 +15,15 @@ export default function ChatBar() {
   const [busy, setBusy] = useState(false);
   const [switched, setSwitched] = useState<{ from: string; to: string } | null>(null);
   const label = (id: string) => MODULES.find((m) => m.id === id)?.label ?? id;
+  const scroller = useRef<HTMLDivElement>(null);
+  // Toujours afficher le dernier message.
+  useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" }); }, [msgs, busy, open]);
+  // Échap réduit la conversation.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   async function send() {
     const text = input.trim();
@@ -55,20 +64,26 @@ export default function ChatBar() {
       )}
 
       {open && msgs.length > 0 && (
-        <div className="max-h-[45dvh] overflow-y-auto rounded-2xl border border-line-2 bg-panel-2 p-4 flex flex-col gap-3 shadow-2xl">
-          <div className="flex justify-between items-center">
+        <div className="max-h-[45dvh] flex flex-col rounded-2xl border border-line-2 bg-panel-2 shadow-2xl overflow-hidden">
+          {/* En-tête fixe : « Réduire » reste visible même en bas d'une longue conversation */}
+          <div className="flex justify-between items-center px-4 py-2 border-b border-line shrink-0">
             <span className="text-xs text-muted">Assistant Yojis&apos;u</span>
-            <button className="text-xs text-muted" onClick={() => setOpen(false)}>Réduire</button>
-          </div>
-          {msgs.map((m, i) => (
-            <div
-              key={i}
-              className={`text-sm leading-relaxed whitespace-pre-wrap rounded-2xl px-4 py-2.5 max-w-[88%] ${m.role === "user" ? "self-end bg-gold text-bg rounded-br-sm" : "self-start bg-panel border border-line rounded-bl-sm"}`}
-            >
-              {m.content}
+            <div className="flex items-center gap-3">
+              <button className="text-xs text-muted hover:text-ink" onClick={() => { setMsgs([]); setSwitched(null); }}>Effacer</button>
+              <button className="text-xs text-gold font-semibold flex items-center gap-1" onClick={() => setOpen(false)} aria-label="Réduire la conversation">Réduire ▾</button>
             </div>
-          ))}
-          {busy && <div className="text-xs text-muted">L&apos;assistant réfléchit…</div>}
+          </div>
+          <div ref={scroller} className="overflow-y-auto p-4 flex flex-col gap-3">
+            {msgs.map((m, i) => (
+              <div
+                key={i}
+                className={`text-sm leading-relaxed whitespace-pre-wrap rounded-2xl px-4 py-2.5 max-w-[88%] ${m.role === "user" ? "self-end bg-gold text-bg rounded-br-sm" : "self-start bg-panel border border-line rounded-bl-sm"}`}
+              >
+                {m.content}
+              </div>
+            ))}
+            {busy && <div className="text-xs text-muted">L&apos;assistant réfléchit…</div>}
+          </div>
         </div>
       )}
 
@@ -88,6 +103,17 @@ export default function ChatBar() {
           placeholder="Demande, ou « ajoute un bloc… »"
           className="flex-1 min-w-0 bg-transparent text-sm outline-none min-h-11"
         />
+        {msgs.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setOpen(!open)}
+            aria-label={open ? "Réduire la conversation" : "Afficher la conversation"}
+            title={open ? "Réduire la conversation" : "Afficher la conversation"}
+            className="shrink-0 size-11 rounded-xl border border-line-2 text-muted hover:text-ink grid place-items-center"
+          >
+            {open ? "▾" : "▴"}
+          </button>
+        )}
         <button disabled={busy || !input.trim()} className="rounded-xl bg-gold text-bg font-semibold px-4 min-h-11 text-sm">
           Envoyer
         </button>

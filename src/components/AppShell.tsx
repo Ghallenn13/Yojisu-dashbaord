@@ -96,7 +96,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <main className={`flex-1 min-w-0 p-3 md:p-6 pb-44 ${hub.editing ? "editing" : ""}`}>{children}</main>
+        <main className={`flex-1 min-w-0 p-3 md:p-6 pb-56 md:pb-40 ${hub.editing ? "editing" : ""}`}>{children}</main>
       </div>
 
       {/* Navigation téléphone */}

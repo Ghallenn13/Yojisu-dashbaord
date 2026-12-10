@@ -24,7 +24,7 @@ export default function BlockFrame({ block }: { block: Block }) {
           </span>
         )}
         <h2 className="text-sm font-semibold flex-1 truncate">{block.title}</h2>
-        {supportsPeriod(block.source) && (
+        {block.periodPicker && supportsPeriod(block.source) && (
           <div role="group" aria-label="Période" className="flex gap-0.5 rounded-lg bg-bg p-0.5">
             {PERIODS.map(([p, l]) => {
               const current = block.period ?? 30;
