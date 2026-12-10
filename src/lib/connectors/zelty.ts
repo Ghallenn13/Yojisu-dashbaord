@@ -35,7 +35,7 @@ function zeltyGet(path: string, params: Record<string, string> | Array<[string, 
   const run = async (): Promise<Json> => {
     const url = new URL(env.zeltyBase.replace(/\/$/, "") + path);
     (Array.isArray(params) ? params : Object.entries(params)).forEach(([k, v]) => url.searchParams.append(k, v));
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < 6; attempt++) {
       const wait = last + 1100 - Date.now();
       if (wait > 0) await sleep(wait);
       last = Date.now();
@@ -157,18 +157,45 @@ let todayCache: { at: number; day: string; value: DaySummary } | null = null;
 
 /** Bouton « Actualiser » : relit la journée en cours (au plus une fois toutes les 20 s, pour ménager Zelty). */
 export function forgetToday() {
+  todayMaxAge = 20_000;
   if (todayCache && Date.now() - todayCache.at > 20_000) todayCache = null;
 }
 
 /** Journée en cours : commandes fermées pas encore clôturées (noz) + commandes ouvertes. */
 let todayInFlight: Promise<DaySummary> | null = null;
 
+let todayMaxAge = 120_000;
+
 function today(): Promise<DaySummary> {
   const day = parisToday();
-  if (todayCache && todayCache.day === day && Date.now() - todayCache.at < 120_000) return Promise.resolve(todayCache.value);
-  // Plusieurs blocs demandent le jour en même temps : un seul téléchargement.
-  if (!todayInFlight) todayInFlight = loadToday(day).finally(() => { todayInFlight = null; });
+  if (todayCache && todayCache.day === day && Date.now() - todayCache.at < todayMaxAge) return Promise.resolve(todayCache.value);
+  // Plusieurs blocs demandent le jour en même temps : un seul téléchargement, partagé entre les serveurs.
+  if (!todayInFlight) todayInFlight = sharedToday(day).finally(() => { todayInFlight = null; todayMaxAge = 120_000; });
   return todayInFlight;
+}
+
+async function sharedToday(day: string): Promise<DaySummary> {
+  type Shared = { day: string; at: number; value: DaySummary };
+  const fresh = (x: Shared | null) => !!x && x.day === day && Date.now() - x.at < todayMaxAge;
+  const shared = await kvGet<Shared | null>("zelty:today", null);
+  if (fresh(shared)) { todayCache = shared; return shared!.value; }
+  // Un autre serveur est déjà en train de lire la caisse : on attend son résultat (20 s max).
+  const lock = await kvGet<number>("zelty:today:lock", 0);
+  if (Date.now() - lock < 25_000) {
+    for (let i = 0; i < 20; i++) {
+      await sleep(1000);
+      const x = await kvGet<Shared | null>("zelty:today", null);
+      if (x && x.day === day && x.at > lock - 1000) { todayCache = x; return x.value; }
+    }
+  }
+  await kvSet("zelty:today:lock", Date.now());
+  try {
+    const value = await loadToday(day);
+    await kvSet("zelty:today", { day, at: Date.now(), value });
+    return value;
+  } finally {
+    await kvSet("zelty:today:lock", 0);
+  }
 }
 
 async function loadToday(day: string): Promise<DaySummary> {
