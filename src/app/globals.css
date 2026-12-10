@@ -1,0 +1,56 @@
+@import "tailwindcss";
+@import "react-grid-layout/css/styles.css";
+
+/* Thème Sumi (sombre) — couleurs de la maquette validée */
+:root {
+  --bg: #12110e;
+  --panel: #1b1a16;
+  --panel-2: #1e1c17;
+  --line: #2c2a24;
+  --line-2: #3a372f;
+  --text: #ede6d6;
+  --text-2: #cfc8b8;
+  --muted: #a39c8c;
+  --gold: #d2ae5c;
+  --gold-soft: #241f14;
+  --red: #f0a898;
+  --red-bg: #2a1814;
+  --green: #a8c79a;
+  --green-bg: #1c2218;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel-2: var(--panel-2);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-ink: var(--text);
+  --color-ink-2: var(--text-2);
+  --color-muted: var(--muted);
+  --color-gold: var(--gold);
+  --color-gold-soft: var(--gold-soft);
+  --font-sans: "Montserrat", system-ui, sans-serif;
+  --font-serif: "Cormorant Garamond", Georgia, serif;
+}
+
+html, body { background: var(--bg); color: var(--text); }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: 0.5; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+/* Grille de blocs */
+.react-grid-item.react-grid-placeholder { background: var(--gold); opacity: 0.15; border-radius: 12px; }
+.react-grid-item > .react-resizable-handle::after { border-color: var(--gold) !important; }
+.editing .react-grid-item { user-select: none; }
+
+.sheet { border-collapse: separate; border-spacing: 0; background: #fff; color: #22201a; }
+.sheet th, .sheet td { border-right: 1px solid #ddd9ce; border-bottom: 1px solid #ddd9ce; padding: 8px 10px; }
+.sheet thead th { background: #efede7; color: #5c5a52; font-weight: 600; font-size: 12px; position: sticky; top: 0; }
+.sheet tfoot th, .sheet tfoot td { background: #f3f1eb; }
+.sheet tr > *:last-child { border-right: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}

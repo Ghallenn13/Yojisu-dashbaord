@@ -1,0 +1,145 @@
+import { NextResponse } from "next/server";
+import type Anthropic from "@anthropic-ai/sdk";
+import { claude } from "@/lib/claude";
+import { env, connected } from "@/lib/env";
+import { getUser } from "@/lib/session";
+import { canSee } from "@/lib/auth";
+import { MODULES } from "@/lib/modules";
+import { getSource, SOURCE_CATALOG } from "@/lib/data/sources";
+import { kvGet, kvSet } from "@/lib/store";
+import type { Block } from "@/lib/blocks";
+
+export const maxDuration = 60;
+
+type ChatMsg = { role: "user" | "assistant"; content: string };
+export type ChatAction =
+  | { type: "navigate"; page: string }
+  | { type: "add_block"; page: string; block: Omit<Block, "id" | "layout"> & { w?: number; h?: number } }
+  | { type: "update_block"; page: string; id: string; patch: Partial<Block> }
+  | { type: "remove_block"; page: string; id: string }
+  | { type: "refresh"; target: "calendar" | "studio" };
+
+const TOOLS: Anthropic.Tool[] = [
+  {
+    name: "navigate",
+    description: "Change l'onglet affiché. À utiliser AVANT de répondre quand la demande concerne clairement un autre module que la page actuelle.",
+    input_schema: { type: "object", properties: { page: { type: "string", description: "id du module" } }, required: ["page"] },
+  },
+  {
+    name: "query_data",
+    description: "Lit une source de données pour répondre avec des chiffres réels. Ne jamais inventer de chiffres.",
+    input_schema: { type: "object", properties: { source: { type: "string" } }, required: ["source"] },
+  },
+  {
+    name: "add_block",
+    description: "Ajoute un bloc sur une page. Pour un graphique, type=chart et chart=bars|line|area|donut. Pour un chiffre, type=kpi. Pour une liste, type=list. Pour un mémo, type=note avec text.",
+    input_schema: {
+      type: "object",
+      properties: {
+        page: { type: "string" }, type: { type: "string", enum: ["kpi", "chart", "list", "note", "shortcut"] },
+        title: { type: "string" }, source: { type: "string" }, chart: { type: "string", enum: ["bars", "line", "area", "donut"] },
+        text: { type: "string" }, href: { type: "string" }, w: { type: "number", description: "largeur sur 12 colonnes" }, h: { type: "number" },
+      },
+      required: ["page", "type", "title"],
+    },
+  },
+  {
+    name: "update_block",
+    description: "Modifie un bloc existant (titre, type de graphique, source, taille via w/h).",
+    input_schema: {
+      type: "object",
+      properties: { page: { type: "string" }, id: { type: "string" }, title: { type: "string" }, chart: { type: "string", enum: ["bars", "line", "area", "donut"] }, source: { type: "string" }, w: { type: "number" }, h: { type: "number" } },
+      required: ["page", "id"],
+    },
+  },
+  {
+    name: "remove_block",
+    description: "Supprime un bloc d'une page.",
+    input_schema: { type: "object", properties: { page: { type: "string" }, id: { type: "string" } }, required: ["page", "id"] },
+  },
+  {
+    name: "add_calendar_note",
+    description: "Ajoute une note au calendrier partagé.",
+    input_schema: { type: "object", properties: { date: { type: "string", description: "AAAA-MM-JJ" }, text: { type: "string" }, visibility: { type: "string", enum: ["tous", "direction", "moi"] } }, required: ["date", "text"] },
+  },
+  {
+    name: "add_studio_preset",
+    description: "Crée un nouveau fond ou une nouvelle retouche dans le Studio photo ; il devient un bouton permanent.",
+    input_schema: { type: "object", properties: { kind: { type: "string", enum: ["fond", "retouche"] }, label: { type: "string" }, instruction: { type: "string", description: "consigne précise appliquée à chaque photo" } }, required: ["kind", "label", "instruction"] },
+  },
+];
+
+export async function POST(req: Request) {
+  const user = await getUser();
+  if (!user) return NextResponse.json({ error: "Non connecté" }, { status: 401 });
+  if (!connected.claude()) return NextResponse.json({ reply: "La clé API Claude n'est pas encore configurée (ANTHROPIC_API_KEY).", actions: [] });
+
+  const { page, messages, blocks } = (await req.json()) as { page: string; messages: ChatMsg[]; blocks: Block[] };
+  const visible = MODULES.filter((m) => canSee(user.role, m.id));
+  const today = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+  const system = `Tu es l'assistant du Yojis'u Hub, le tableau de bord interne du restaurant Yojis'u (Aix-en-Provence, ouvert du mardi au samedi).
+Tu parles à ${user.id} (rôle : ${user.role}). Nous sommes le ${today}. Réponds en français, court et concret.
+
+Page actuelle : ${page}.
+Modules disponibles (id : sujets) :
+${visible.map((m) => `- ${m.id} : ${m.topics}`).join("\n")}
+
+Règles :
+1. Adapte ta réponse à la page actuelle.
+2. Si la demande porte clairement sur un autre module, appelle d'abord navigate vers ce module, puis continue la discussion (les blocs ajoutés vont sur la nouvelle page).
+3. Chiffres : uniquement via query_data. Si une source répond "empty", dis-le simplement, n'invente rien.
+4. Pour créer ou modifier l'affichage, utilise add_block / update_block / remove_block. Les blocs de la page actuelle sont listés ci-dessous avec leur id.
+5. Sources disponibles :
+${SOURCE_CATALOG}
+
+Blocs de la page actuelle :
+${(blocks ?? []).map((b) => `- ${b.id} | ${b.type}${b.chart ? `/${b.chart}` : ""} | ${b.title}${b.source ? ` | ${b.source}` : ""}`).join("\n") || "(aucun)"}`;
+
+  const actions: ChatAction[] = [];
+  let currentPage = page;
+  const convo: Anthropic.MessageParam[] = messages.slice(-12).map((m) => ({ role: m.role, content: m.content }));
+
+  for (let turn = 0; turn < 6; turn++) {
+    const res = await claude().messages.create({ model: env.anthropicModel, max_tokens: 1500, system, tools: TOOLS, messages: convo });
+    const uses = res.content.filter((c): c is Anthropic.ToolUseBlock => c.type === "tool_use");
+    if (!uses.length || res.stop_reason !== "tool_use") {
+      const reply = res.content.map((c) => (c.type === "text" ? c.text : "")).join("").trim();
+      return NextResponse.json({ reply, actions, page: currentPage });
+    }
+    convo.push({ role: "assistant", content: res.content });
+    const results: Anthropic.ToolResultBlockParam[] = [];
+    for (const u of uses) {
+      const input = u.input as Record<string, string | number | undefined>;
+      let out = "fait";
+      if (u.name === "navigate") {
+        const target = String(input.page);
+        if (visible.some((m) => m.id === target)) { currentPage = target; actions.push({ type: "navigate", page: target }); out = `onglet ${target} affiché`; }
+        else out = "module inconnu ou non autorisé";
+      } else if (u.name === "query_data") {
+        out = JSON.stringify(await getSource(String(input.source)));
+      } else if (u.name === "add_block") {
+        const { page: p, w, h, ...rest } = input;
+        actions.push({ type: "add_block", page: String(p ?? currentPage), block: { ...(rest as unknown as Omit<Block, "id" | "layout">), createdBy: "chat", w: Number(w) || 6, h: Number(h) || 5 } });
+      } else if (u.name === "update_block") {
+        const { page: p, id, ...patch } = input;
+        actions.push({ type: "update_block", page: String(p ?? currentPage), id: String(id), patch: patch as Partial<Block> });
+      } else if (u.name === "remove_block") {
+        actions.push({ type: "remove_block", page: String(input.page ?? currentPage), id: String(input.id) });
+      } else if (u.name === "add_calendar_note") {
+        const notes = await kvGet<Array<Record<string, string>>>("notes:calendar", []);
+        notes.push({ id: crypto.randomUUID(), date: String(input.date), text: String(input.text), visibility: String(input.visibility ?? "tous"), author: user.id });
+        await kvSet("notes:calendar", notes);
+        actions.push({ type: "refresh", target: "calendar" });
+      } else if (u.name === "add_studio_preset") {
+        const presets = await kvGet<Array<Record<string, string>>>("studio:presets", []);
+        presets.push({ id: crypto.randomUUID(), kind: String(input.kind), label: String(input.label), instruction: String(input.instruction), createdBy: "chat" });
+        await kvSet("studio:presets", presets);
+        actions.push({ type: "refresh", target: "studio" });
+      }
+      results.push({ type: "tool_result", tool_use_id: u.id, content: out });
+    }
+    convo.push({ role: "user", content: results });
+  }
+  return NextResponse.json({ reply: "C'est fait.", actions, page: currentPage });
+}

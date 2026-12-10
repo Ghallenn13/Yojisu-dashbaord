@@ -1,0 +1,104 @@
+// Registre des modules (onglets). Ajouter un module = ajouter une entrée ici.
+import type { Block } from "./blocks";
+
+export type ModuleDef = {
+  id: string;
+  label: string;
+  group: "pilotage" | "creation" | "boutique" | "systeme";
+  /** Ce dont parle cette page : aide le chat à reconnaître quand changer d'onglet. */
+  topics: string;
+  defaultBlocks: Block[];
+};
+
+const b = (id: string, type: Block["type"], title: string, x: number, y: number, w: number, h: number, extra: Partial<Block> = {}): Block => ({
+  id, type, title, layout: { x, y, w, h }, ...extra,
+});
+
+export const MODULES: ModuleDef[] = [
+  {
+    id: "accueil", label: "Accueil", group: "pilotage",
+    topics: "vue d'ensemble de la journée, chiffres du jour, alertes",
+    defaultBlocks: [
+      b("k1", "kpi", "CA du jour", 0, 0, 3, 2, { source: "sales.today.ca" }),
+      b("k2", "kpi", "Couverts", 3, 0, 3, 2, { source: "sales.today.covers" }),
+      b("k3", "kpi", "Ticket moyen", 6, 0, 3, 2, { source: "sales.today.avg" }),
+      b("k4", "list", "Météo 3 jours", 9, 0, 3, 2, { source: "weather.forecast" }),
+      b("c1", "chart", "Chiffre d'affaires — 7 jours", 0, 2, 8, 5, { source: "sales.daily7", chart: "bars" }),
+      b("l1", "list", "Prochaines échéances", 8, 2, 4, 5, { source: "contracts.upcoming" }),
+      b("l2", "list", "Top ventes du mois", 0, 7, 6, 5, { source: "sales.top30" }),
+      b("l3", "list", "Notes du calendrier", 6, 7, 6, 5, { source: "calendar.next" }),
+    ],
+  },
+  {
+    id: "ventes", label: "Ventes & affluence", group: "pilotage",
+    topics: "chiffre d'affaires, couverts, ticket moyen, affluence, plats vendus, comparaison N-1, prévisions",
+    defaultBlocks: [
+      b("k1", "kpi", "CA du mois", 0, 0, 4, 2, { source: "sales.month.ca" }),
+      b("k2", "kpi", "Couverts du mois", 4, 0, 4, 2, { source: "sales.month.covers" }),
+      b("k3", "kpi", "Ticket moyen du mois", 8, 0, 4, 2, { source: "sales.month.avg" }),
+      b("c1", "chart", "CA par jour — 30 jours", 0, 2, 8, 5, { source: "sales.daily30", chart: "line" }),
+      b("l1", "list", "Prévisions météo", 8, 2, 4, 5, { source: "weather.forecast" }),
+      b("c2", "chart", "Affluence par heure — aujourd'hui", 0, 7, 6, 5, { source: "sales.hourly", chart: "bars" }),
+      b("l2", "list", "Top plats & boissons (30 j)", 6, 7, 6, 5, { source: "sales.top30" }),
+    ],
+  },
+  {
+    id: "achats", label: "Achats & marges", group: "pilotage",
+    topics: "factures, bons de livraison, fournisseurs, prix d'achat, hausses de prix, Metro, Promocash, comparaison fournisseurs",
+    defaultBlocks: [
+      b("d1", "invoice-drop", "Factures & bons de livraison", 0, 0, 12, 4),
+      b("c1", "chart", "Dépenses par fournisseur", 0, 4, 6, 5, { source: "purchases.bySupplier", chart: "donut" }),
+      b("l1", "list", "Hausses de prix récentes", 6, 4, 6, 5, { source: "purchases.priceChanges" }),
+      b("s1", "supplier-compare", "Comparer mes fournisseurs", 0, 9, 12, 7),
+    ],
+  },
+  {
+    id: "stocks", label: "Stocks & inventaire", group: "pilotage",
+    topics: "stock, inventaire, quantités en réserve, produits par fournisseur, valeur du stock",
+    defaultBlocks: [b("i1", "inventory", "Inventaire par fournisseur", 0, 0, 12, 12)],
+  },
+  {
+    id: "contrats", label: "Contrats & alertes", group: "pilotage",
+    topics: "contrats, engagements, résiliation, échéances, préavis, abonnements, JDC, Lightspeed, PayGreen",
+    defaultBlocks: [b("t1", "contracts", "Contrats", 0, 0, 12, 9)],
+  },
+  {
+    id: "calendrier", label: "Calendrier", group: "pilotage",
+    topics: "dates, rendez-vous, notes partagées, vacances, jours fériés, événements, rappels",
+    defaultBlocks: [b("a1", "calendar", "Calendrier partagé", 0, 0, 12, 15)],
+  },
+  {
+    id: "chef", label: "Chef IA", group: "creation",
+    topics: "créer une recette, un plat, un cocktail, un dessert, idées de plat du jour",
+    defaultBlocks: [b("f1", "chef", "Chef IA", 0, 0, 12, 12)],
+  },
+  {
+    id: "recettes", label: "Carnet de recettes", group: "creation",
+    topics: "recettes enregistrées, fiches techniques, quantités, cocktails, thés",
+    defaultBlocks: [b("r1", "recipes", "Carnet de recettes", 0, 0, 12, 12)],
+  },
+  {
+    id: "boutique", label: "Boutique & étiquettes", group: "boutique",
+    topics: "arrivage boutique, étiquettes, fiches A6, prix de vente, import caisse",
+    defaultBlocks: [b("e1", "labels", "Arrivage boutique", 0, 0, 12, 10)],
+  },
+  {
+    id: "studio", label: "Studio photo", group: "boutique",
+    topics: "photos produits, vaisselle, détourage, fond, fiche produit pour le site, import depuis un lien fournisseur",
+    defaultBlocks: [b("p1", "studio", "Studio photo", 0, 0, 12, 12)],
+  },
+  {
+    id: "veille", label: "Veille", group: "boutique",
+    topics: "actualités, tendances, réglementation, concurrence, événements à Aix",
+    defaultBlocks: [b("v1", "veille", "Veille du jour", 0, 0, 12, 10)],
+  },
+  {
+    id: "parametres", label: "Paramètres", group: "systeme",
+    topics: "utilisateurs, connexions, thème, installation de l'app",
+    defaultBlocks: [b("x1", "settings", "Paramètres", 0, 0, 12, 10)],
+  },
+];
+
+export function getModule(id: string): ModuleDef | undefined {
+  return MODULES.find((m) => m.id === id);
+}
