@@ -1,4 +1,5 @@
-// Studio photo : détourage dans le navigateur (modèle BiRefNet lite, licence MIT, via Transformers.js)
+// Studio photo : détourage dans le navigateur (modèle ORMBG, licence Apache-2.0, export ONNX adapté au navigateur,
+// via Transformers.js ; carte graphique si possible, sinon processeur)
 // puis composition sur le fond choisi avec ombres. Rien n'est envoyé à un service payant.
 
 export type StyleParams = {
@@ -15,25 +16,33 @@ export const BASE_PARAMS: Record<string, StyleParams> = {
   ombre: { shadow: "soft" },
 };
 
-type Remover = (src: string) => Promise<Array<{ toCanvas: () => HTMLCanvasElement | OffscreenCanvas }>>;
-let remover: Promise<Remover> | null = null;
+type Cut = { toCanvas: () => HTMLCanvasElement | OffscreenCanvas };
+type Pipe = (src: string) => Promise<Cut | Cut[]>;
+const MODEL = "d30social/ormbg-ortweb";
+const LIB = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
+let gpuPipe: Promise<Pipe> | null = null;
+let cpuPipe: Promise<Pipe> | null = null;
+let gpuBroken = false;
 
-/** Charge le modèle une seule fois (≈ 115 Mo la première fois, puis gardé par le navigateur). */
-export function loadRemover(onProgress?: (pct: number) => void): Promise<Remover> {
-  if (remover) return remover;
-  remover = (async () => {
-    const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
-    const tf = await import(/* webpackIgnore: true */ url);
-    const webgpu = typeof navigator !== "undefined" && "gpu" in navigator;
-    const progress = (p: { status?: string; progress?: number }) => { if (p.status === "progress" && typeof p.progress === "number") onProgress?.(Math.round(p.progress)); };
+async function makePipe(device: "webgpu" | "wasm", onProgress?: (pct: number) => void): Promise<Pipe> {
+  const tf = await import(/* webpackIgnore: true */ LIB);
+  const progress = (p: { status?: string; progress?: number }) => { if (p.status === "progress" && typeof p.progress === "number") onProgress?.(Math.round(p.progress)); };
+  return tf.pipeline("background-removal", MODEL, { dtype: device === "webgpu" ? "fp16" : "fp32", device, progress_callback: progress }) as Promise<Pipe>;
+}
+
+/** Détoure : carte graphique (≈ 2 s par photo) si elle marche, sinon processeur (≈ 15 s par photo). */
+async function cutout(src: string, onProgress?: (pct: number) => void): Promise<HTMLCanvasElement> {
+  const run = async (p: Pipe) => { const out = await p(src); const r = Array.isArray(out) ? out[0] : out; return r.toCanvas() as HTMLCanvasElement; };
+  if (!gpuBroken && typeof navigator !== "undefined" && "gpu" in navigator) {
     try {
-      return (await tf.pipeline("background-removal", "onnx-community/BiRefNet_lite-ONNX", { dtype: "fp16", device: webgpu ? "webgpu" : "wasm", progress_callback: progress })) as Remover;
+      gpuPipe ??= makePipe("webgpu", onProgress);
+      return await run(await gpuPipe);
     } catch {
-      return (await tf.pipeline("background-removal", "onnx-community/BiRefNet_lite-ONNX", { dtype: "fp32", device: "wasm", progress_callback: progress })) as Remover;
+      gpuBroken = true; gpuPipe = null;
     }
-  })();
-  remover.catch(() => { remover = null; });
-  return remover;
+  }
+  cpuPipe ??= makePipe("wasm", onProgress);
+  try { return await run(await cpuPipe); } catch (e) { cpuPipe = null; throw e; }
 }
 
 const SIZE = 1600;
@@ -61,9 +70,7 @@ function adjust(c: CanvasRenderingContext2D, w: number, h: number, p: StyleParam
 
 /** Détoure une photo et la pose sur le fond choisi. Renvoie un fichier JPG (ou PNG transparent sans fond). */
 export async function processPhoto(src: string, styles: StyleParams[], onProgress?: (pct: number) => void): Promise<Blob> {
-  const remove = await loadRemover(onProgress);
-  const [cut] = await remove(src);
-  const cutCanvas = cut.toCanvas() as HTMLCanvasElement;
+  const cutCanvas = await cutout(src, onProgress);
   const cw = cutCanvas.width, ch = cutCanvas.height;
   const cc = cutCanvas.getContext("2d", { willReadFrequently: true })!;
 

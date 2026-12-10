@@ -79,7 +79,7 @@ export default function StudioTool() {
       const styles = await Promise.all(all.filter((p) => chosen.includes(p.id)).map(paramsOf));
       const out: Result[] = [];
       for (let i = 0; i < selected.length; i++) {
-        setProgress(i === 0 ? "Chargement du détourage… (la 1re fois, environ 115 Mo à télécharger, ensuite c'est immédiat)" : `Photo ${i + 1} / ${selected.length}…`);
+        setProgress(i === 0 ? "Chargement du détourage… (la 1re fois, environ 85 Mo à télécharger, ensuite c'est gardé)" : `Photo ${i + 1} / ${selected.length}…`);
         const blob = await processPhoto(selected[i].src, styles, (pct) => setProgress(`Chargement du détourage… ${pct} % (1re fois seulement)`));
         setProgress(`Photo ${i + 1} / ${selected.length}…`);
         out.push({ name: selected[i].name, before: selected[i].src, url: URL.createObjectURL(blob), blob });
