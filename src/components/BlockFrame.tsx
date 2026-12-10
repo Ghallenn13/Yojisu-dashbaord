@@ -5,12 +5,15 @@ import DataBlock from "./blocks/DataBlock";
 import NoteBlock from "./blocks/NoteBlock";
 import ToolBlock from "./blocks/ToolBlock";
 import Link from "next/link";
+import { useState } from "react";
+import Spinner from "./Spinner";
 
 const KINDS: Array<[ChartKind, string]> = [["bars", "Barres"], ["line", "Courbe"], ["area", "Aire"], ["donut", "Anneau"]];
 
 export default function BlockFrame({ block }: { block: Block }) {
   const hub = useHub();
   const editing = hub.editing;
+  const [loading, setLoading] = useState(false);
 
   return (
     <section
@@ -23,7 +26,8 @@ export default function BlockFrame({ block }: { block: Block }) {
             ⠿
           </span>
         )}
-        <h2 className="text-sm font-semibold flex-1 truncate">{block.title}</h2>
+        <h2 className="text-sm font-semibold truncate">{block.title}</h2>
+        <span className="flex-1 flex items-center min-w-4">{loading && <Spinner size={14} label="Chargement du bloc" />}</span>
         {supportsSort(block.source) && (
           <div role="group" aria-label="Trier par" className="flex gap-0.5 rounded-lg bg-bg p-0.5">
             {([["ca", "CA"], ["qty", "Quantité"]] as const).map(([k, l]) => {
@@ -72,7 +76,7 @@ export default function BlockFrame({ block }: { block: Block }) {
         )}
       </div>
       <div className="flex-1 min-h-0 overflow-auto">
-        {(block.type === "kpi" || block.type === "chart" || block.type === "list") && <DataBlock block={block} />}
+        {(block.type === "kpi" || block.type === "chart" || block.type === "list") && <DataBlock block={block} onLoading={setLoading} />}
         {block.type === "note" && <NoteBlock block={block} />}
         {block.type === "shortcut" && (
           <Link href={block.href ?? "/"} className="inline-flex rounded-lg bg-gold text-bg font-semibold px-4 py-2.5 text-sm">{block.text ?? "Ouvrir"}</Link>
