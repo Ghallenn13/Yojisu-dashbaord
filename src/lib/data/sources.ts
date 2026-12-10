@@ -49,7 +49,7 @@ async function salesQuery(params: URLSearchParams): Promise<DataResult> {
   return { kind: "series", points, unit: item ? "ventes" : "€" };
 }
 
-export async function getSource(source: string, opts: { fresh?: boolean; days?: number; date?: string } = {}): Promise<DataResult> {
+export async function getSource(source: string, opts: { fresh?: boolean; days?: number; date?: string; by?: string } = {}): Promise<DataResult> {
   // Jour affiché (flèches de l'accueil) : jamais dans le futur.
   const realToday = parisToday();
   const viewDay = opts.date && /^\d{4}-\d{2}-\d{2}$/.test(opts.date) && opts.date < realToday ? opts.date : realToday;
@@ -118,13 +118,13 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
         const cat = (q.get("cat") ?? "") as Category | "";
         const total = sumDays(await getDays(shift(today, -(days - 1)), today));
         const cats = cat ? await getCategories() : null;
-        const by = (q.get("by") ?? "ca") === "qty" ? 0 : 1;
+        const by = (opts.by ?? q.get("by") ?? "ca") === "qty" ? 0 : 1;
         const items = Object.entries(total.items)
           .filter(([name]) => !cats || categoryOfItem(name, cats) === cat)
           .sort((a, b) => b[1][by] - a[1][by])
           .slice(0, Math.min(20, Number(q.get("n")) || 8));
         return items.length
-          ? { kind: "list", items: items.map(([label, [n, t]]) => ({ label: `${label} · ${n}`, value: `${Math.round(t).toLocaleString("fr-FR")} €` })) }
+          ? { kind: "list", items: items.map(([label, [n, t]]) => ({ label, value: by === 0 ? `${n.toLocaleString("fr-FR")} vendus · ${Math.round(t).toLocaleString("fr-FR")} €` : `${Math.round(t).toLocaleString("fr-FR")} € · ${n.toLocaleString("fr-FR")} vendus` })) }
           : { kind: "empty", reason: `Aucune vente${cat ? ` en ${CATEGORY_LABEL[cat as Category]?.toLowerCase() ?? cat}` : ""} (${span})` };
       }
       if (key === "sales.categories") {

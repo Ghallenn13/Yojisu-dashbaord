@@ -1,5 +1,5 @@
 "use client";
-import { PERIODS, supportsPeriod, type Block, type ChartKind } from "@/lib/blocks";
+import { PERIODS, supportsPeriod, supportsSort, type Block, type ChartKind } from "@/lib/blocks";
 import { useHub } from "./HubContext";
 import DataBlock from "./blocks/DataBlock";
 import NoteBlock from "./blocks/NoteBlock";
@@ -24,6 +24,16 @@ export default function BlockFrame({ block }: { block: Block }) {
           </span>
         )}
         <h2 className="text-sm font-semibold flex-1 truncate">{block.title}</h2>
+        {supportsSort(block.source) && (
+          <div role="group" aria-label="Trier par" className="flex gap-0.5 rounded-lg bg-bg p-0.5">
+            {([["ca", "CA"], ["qty", "Quantité"]] as const).map(([k, l]) => {
+              const current = block.sortBy ?? (/[?&]by=qty/.test(block.source ?? "") ? "qty" : "ca");
+              return (
+                <button key={k} aria-pressed={current === k} onClick={() => hub.updateBlock(block.id, { sortBy: k })} className={`rounded-md px-2 py-1 text-[11px] ${current === k ? "bg-gold text-bg font-semibold" : "text-muted"}`}>{l}</button>
+              );
+            })}
+          </div>
+        )}
         {block.periodPicker && supportsPeriod(block.source) && (
           <div role="group" aria-label="Période" className="flex gap-0.5 rounded-lg bg-bg p-0.5">
             {PERIODS.map(([p, l]) => {

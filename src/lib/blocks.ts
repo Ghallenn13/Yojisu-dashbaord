@@ -36,6 +36,7 @@ export type Block = {
   createdBy?: "user" | "chat";
   period?: 1 | 7 | 30; // période fixe en jours pour les sources qui l'acceptent
   periodPicker?: boolean; // sélecteur 1 j / 7 j / 30 j affiché seulement si demandé
+  sortBy?: "ca" | "qty"; // tri des tops de ventes
   layout: { x: number; y: number; w: number; h: number };
 };
 
@@ -45,6 +46,8 @@ export const TOOL_BLOCKS: BlockType[] = [
 
 /** Sources dont la période se règle sur le bloc (sélecteur 1 j / 7 j / 30 j). */
 export const supportsPeriod = (source?: string) => !!source && /^sales\.(top|categories)/.test(source);
+/** Tops de ventes : triables par CA ou par quantité. */
+export const supportsSort = (source?: string) => !!source && /^sales\.top/.test(source);
 export const PERIODS: Array<[1 | 7 | 30, string]> = [[1, "1 j"], [7, "7 j"], [30, "30 j"]];
 
 export function newBlockId(): string {
