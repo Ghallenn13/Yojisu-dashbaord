@@ -32,6 +32,7 @@ export type Block = {
   text?: string;
   href?: string;
   hideOnMobile?: boolean;
+  mobile?: { order?: number; hidden?: boolean }; // disposition propre au téléphone (ordre, masqué)
   visibleTo?: Array<"admin" | "direction" | "comptable">;
   createdBy?: "user" | "chat";
   period?: 1 | 7 | 30; // période fixe en jours pour les sources qui l'acceptent
