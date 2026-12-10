@@ -28,6 +28,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const mods = MODULES.filter((m) => visibleFor(hub.user.role, m.id));
   const current = MODULES.find((m) => m.id === hub.page);
 
+  // Échap ferme le menu téléphone.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [menuOpen]);
+
   useEffect(() => {
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   }, []);
@@ -37,6 +45,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-dvh flex flex-col">
       <header className="flex flex-wrap items-center gap-3 border-b border-line px-4 md:px-7 py-3">
+        <button onClick={() => setMenuOpen(true)} aria-label="Ouvrir le menu" aria-expanded={menuOpen} className="md:hidden size-11 -ml-2 rounded-lg grid place-items-center text-ink hover:bg-line">
+          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+        </button>
         <Link href="/" className="font-serif text-2xl font-bold text-gold">Yojis&apos;u</Link>
         <span className="hidden sm:inline text-[11px] tracking-[3px] text-muted">HUB</span>
         {hub.page === "accueil"
@@ -98,27 +109,44 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <main className={`flex-1 min-w-0 p-3 md:p-6 pb-56 md:pb-40 ${hub.editing ? "editing" : ""}`}>{children}</main>
+        <main className={`flex-1 min-w-0 p-3 md:p-6 pb-40 ${hub.editing ? "editing" : ""}`}>{children}</main>
       </div>
 
-      {/* Navigation téléphone */}
-      <nav aria-label="Modules" className="md:hidden fixed bottom-0 inset-x-0 z-30 flex justify-around border-t border-line bg-bg pb-[env(safe-area-inset-bottom)] text-[11px]">
-        {mods.slice(0, 4).map((m) => (
-          <Link key={m.id} href={href(m.id)} className={`py-3 px-2 min-w-14 text-center ${hub.page === m.id ? "text-gold font-semibold" : "text-muted"}`}>
-            {m.label.split(" ")[0]}
-          </Link>
-        ))}
-        <button onClick={() => setMenuOpen(true)} className="py-3 px-2 min-w-14 text-muted">Plus</button>
-      </nav>
-      {menuOpen && (
-        <div className="md:hidden fixed inset-0 z-40 bg-black/60" onClick={() => setMenuOpen(false)}>
-          <div className="absolute bottom-0 inset-x-0 rounded-t-2xl bg-panel p-4 grid grid-cols-2 gap-2" onClick={(e) => e.stopPropagation()}>
-            {mods.map((m) => (
-              <Link key={m.id} href={href(m.id)} onClick={() => setMenuOpen(false)} className="rounded-lg bg-bg px-3 py-3 text-sm">{m.label}</Link>
-            ))}
+      {/* Navigation téléphone : menu latéral qui s'ouvre avec le bouton ☰ */}
+      <div className={`md:hidden fixed inset-0 z-50 transition ${menuOpen ? "visible" : "invisible"}`} aria-hidden={!menuOpen}>
+        <div className={`absolute inset-0 bg-black/60 transition-opacity ${menuOpen ? "opacity-100" : "opacity-0"}`} onClick={() => setMenuOpen(false)} />
+        <nav
+          aria-label="Modules"
+          className={`absolute inset-y-0 left-0 w-[min(300px,85vw)] bg-panel border-r border-line flex flex-col overflow-y-auto pb-[env(safe-area-inset-bottom)] transition-transform duration-200 ${menuOpen ? "translate-x-0" : "-translate-x-full"}`}
+        >
+          <div className="flex items-center justify-between px-4 py-4 border-b border-line">
+            <span className="font-serif text-2xl font-bold text-gold">Yojis&apos;u <span className="text-[11px] tracking-[3px] text-muted font-sans font-normal">HUB</span></span>
+            <button onClick={() => setMenuOpen(false)} aria-label="Fermer le menu" className="size-11 rounded-lg grid place-items-center text-muted hover:bg-line text-xl">×</button>
           </div>
-        </div>
-      )}
+          <div className="p-3 flex flex-col">
+            {GROUPS.map((g) => {
+              const items = mods.filter((m) => m.group === g.id);
+              if (!items.length) return null;
+              return (
+                <div key={g.id} className="flex flex-col gap-0.5 mb-2">
+                  {g.label && <div className="px-3 pb-1 pt-2 text-[11px] tracking-widest text-muted">{g.label.toUpperCase()}</div>}
+                  {items.map((m) => (
+                    <Link
+                      key={m.id}
+                      href={href(m.id)}
+                      onClick={() => setMenuOpen(false)}
+                      aria-current={hub.page === m.id ? "page" : undefined}
+                      className={`rounded-lg px-3 py-3 text-base ${hub.page === m.id ? "bg-gold text-bg font-semibold" : "text-ink-2 active:bg-line"}`}
+                    >
+                      {m.label}
+                    </Link>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </nav>
+      </div>
 
       <ChatBar />
       {adding && <AddBlockPanel onClose={() => setAdding(false)} />}

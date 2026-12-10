@@ -52,7 +52,7 @@ export default function ChatBar() {
   }
 
   return (
-    <div className="fixed z-30 left-1/2 -translate-x-1/2 md:ml-28 bottom-16 md:bottom-6 w-[min(780px,calc(100%-24px))] flex flex-col gap-2">
+    <div className="fixed z-30 left-1/2 -translate-x-1/2 md:ml-28 bottom-3 md:bottom-6 w-[min(780px,calc(100%-24px))] flex flex-col gap-2">
       {switched && (
         <div className="flex items-center gap-3 rounded-xl border border-[#4a3f27] bg-gold-soft px-4 py-2.5 text-sm">
           <span className="flex-1">Tu parlais de « {label(switched.to)} » depuis {label(switched.from)} : je t&apos;ai amené ici et je continue.</span>

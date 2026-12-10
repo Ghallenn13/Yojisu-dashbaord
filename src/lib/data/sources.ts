@@ -24,6 +24,14 @@ const dayLabel = (isoDay: string) => { const d = new Date(isoDay + "T12:00:00Z")
 const MODE_KEYS: Record<string, string[]> = { surplace: ["eat_in"], emporter: ["takeaway"], livraison: ["delivery"] };
 const MODE_LABEL: Record<string, string> = { eat_in: "Sur place", takeaway: "À emporter", delivery: "Livraison" };
 
+/** Mois civil du jour affiché : du 1er au dernier jour (sans dépasser aujourd'hui). */
+function monthSpan(day: string, realToday: string): [string, string] {
+  const [y, m] = day.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const end = `${day.slice(0, 8)}${String(last).padStart(2, "0")}`;
+  return [`${day.slice(0, 8)}01`, end < realToday ? end : realToday];
+}
+
 function kpi(s: DaySummary, f: string): DataResult {
   if (f === "covers") return { kind: "kpi", value: s.covers, unit: "" };
   if (f === "orders") return { kind: "kpi", value: s.orders, unit: "" };
@@ -78,7 +86,7 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
       }
       if (key.startsWith("sales.today.") || key.startsWith("sales.month.")) {
         const parts = key.split(".");
-        const d = parts[1] === "today" ? (await getDays(today, today))[0].s : sumDays(await getDays(today.slice(0, 8) + "01", today));
+        const d = parts[1] === "today" ? (await getDays(today, today))[0].s : sumDays(await getDays(...monthSpan(today, realToday)));
         // sales.today.ca  ou  sales.today.surplace.ca / sales.today.emporter.orders / sales.month.livraison.ca …
         if (parts.length === 4) {
           const modes = MODE_KEYS[parts[2]];
@@ -89,7 +97,7 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
         return kpi(d, parts[2]);
       }
       if (key === "sales.modes.today" || key === "sales.modes.month") {
-        const d = key.endsWith("today") ? (await getDays(today, today))[0].s : sumDays(await getDays(today.slice(0, 8) + "01", today));
+        const d = key.endsWith("today") ? (await getDays(today, today))[0].s : sumDays(await getDays(...monthSpan(today, realToday)));
         const items = Object.entries(d.modes ?? {}).sort((a, b) => b[1][1] - a[1][1])
           .map(([m, [n, ca]]) => ({ label: `${MODE_LABEL[m] ?? m} · ${n} commande${n > 1 ? "s" : ""}`, value: `${Math.round(ca).toLocaleString("fr-FR")} €` }));
         return items.length ? { kind: "list", items } : { kind: "empty", reason: "Aucune commande" };
@@ -116,7 +124,8 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
       const span = days === 1 ? "aujourd'hui" : `${days} jours`;
       if (key === "sales.top30" || key === "sales.top") {
         const cat = (q.get("cat") ?? "") as Category | "";
-        const total = sumDays(await getDays(shift(today, -(days - 1)), today));
+        const monthScope = q.get("scope") === "month" && !opts.days;
+        const total = sumDays(await getDays(...(monthScope ? monthSpan(today, realToday) : [shift(today, -(days - 1)), today] as [string, string])));
         const cats = cat ? await getCategories() : null;
         const by = (opts.by ?? q.get("by") ?? "ca") === "qty" ? 0 : 1;
         const items = Object.entries(total.items)
@@ -125,7 +134,7 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
           .slice(0, Math.min(20, Number(q.get("n")) || 8));
         return items.length
           ? { kind: "list", items: items.map(([label, [n, t]]) => ({ label, value: by === 0 ? `${n.toLocaleString("fr-FR")} vendus · ${Math.round(t).toLocaleString("fr-FR")} €` : `${Math.round(t).toLocaleString("fr-FR")} € · ${n.toLocaleString("fr-FR")} vendus` })) }
-          : { kind: "empty", reason: `Aucune vente${cat ? ` en ${CATEGORY_LABEL[cat as Category]?.toLowerCase() ?? cat}` : ""} (${span})` };
+          : { kind: "empty", reason: `Aucune vente${cat ? ` en ${CATEGORY_LABEL[cat as Category]?.toLowerCase() ?? cat}` : ""} (${monthScope ? "ce mois-là" : span})` };
       }
       if (key === "sales.categories") {
         const total = sumDays(await getDays(shift(today, -(days - 1)), today));
@@ -196,7 +205,7 @@ sales.daily7 | sales.daily30 : CA par jour (series)
 sales.hourly : commandes par heure, aujourd'hui ou dernier jour travaillé (series) ; sales.hourly?m=covers pour les couverts, ?m=ca pour le CA
 sales.hours.today : détail heure par heure du jour : commandes, couverts et CA (list)
 sales.today.since.covers?h=18 | sales.today.since.orders?h=18 | sales.today.since.ca?h=18 : total du jour depuis une heure donnée (kpi), ex. le service du soir
-sales.top30 : top ventes, tous articles (list)
+sales.top30 : top ventes des 30 derniers jours, tous articles (list) ; sales.top?scope=month : top du mois civil (du 1er à la fin du mois du jour affiché), combinable avec &cat=
 sales.top?cat=boissons | sales.top?cat=plats | sales.top?cat=entrees | sales.top?cat=formules | sales.top?cat=desserts | sales.top?cat=boutique : top ventes d'une catégorie Zelty (list) ; ajouter &by=qty pour classer par quantité, &n=10 pour le nombre de lignes
 sales.categories : CA par catégorie (plats, boissons, desserts…) (series, idéal en anneau)
 → Pour sales.top*, sales.top30 et sales.categories, la période se fixe avec period = 1 (jour), 7 (semaine) ou 30 (mois) ; « top boissons de la semaine » = period 7, sans sélecteur. Ajoute period_picker = true seulement si l'utilisateur demande un sélecteur.

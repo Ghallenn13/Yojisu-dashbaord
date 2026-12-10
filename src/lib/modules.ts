@@ -25,7 +25,7 @@ export const MODULES: ModuleDef[] = [
       b("k4", "list", "Météo 3 jours", 9, 0, 3, 2, { source: "weather.forecast" }),
       b("c1", "chart", "Chiffre d'affaires — 7 jours", 0, 2, 8, 5, { source: "sales.daily7", chart: "bars" }),
       b("l1", "list", "Prochaines échéances", 8, 2, 4, 5, { source: "contracts.upcoming" }),
-      b("l2", "list", "Top ventes du mois", 0, 7, 6, 5, { source: "sales.top30" }),
+      b("l2", "list", "Top ventes du mois", 0, 7, 6, 5, { source: "sales.top?scope=month" }),
       b("l3", "list", "Notes du calendrier", 6, 7, 6, 5, { source: "calendar.next" }),
     ],
   },
