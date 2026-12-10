@@ -9,7 +9,7 @@ import { getSource, SOURCE_CATALOG } from "@/lib/data/sources";
 import { kvGet, kvSet } from "@/lib/store";
 import type { Block } from "@/lib/blocks";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 type ChatMsg = { role: "user" | "assistant"; content: string };
 export type ChatAction =

@@ -1,56 +1,181 @@
 // Client Zelty (caisse). Côté serveur uniquement.
-// ⚠️ À valider avec la vraie clé : noms de champs exacts des commandes.
-// Les fonctions "pick*" acceptent plusieurs noms possibles pour rester robustes.
+// - L'API accepte ~1 requête/seconde : toutes les requêtes passent par une file, avec reprise sur 429.
+// - Les journées terminées ne changent plus : leur résumé est gardé dans le stockage (kv) et
+//   n'est téléchargé qu'une fois. Seule la journée en cours est relue (cache de 2 minutes).
+// - Montants Zelty en centimes ; heures prises telles quelles dans created_at (heure de Paris).
 import { env } from "../env";
+import { kvGet, kvSet } from "../store";
 
 type Json = Record<string, unknown>;
 
-async function zeltyGet(path: string, params: Record<string, string> = {}): Promise<Json> {
-  const url = new URL(env.zeltyBase.replace(/\/$/, "") + path);
-  Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${env.zeltyKey}`, Accept: "application/json" },
-    next: { revalidate: 300 },
-  });
-  if (!res.ok) throw new Error(`Zelty ${res.status} sur ${path}`);
-  return (await res.json()) as Json;
-}
+/** Résumé d'une journée de caisse. */
+export type DaySummary = {
+  ca: number;
+  orders: number;
+  covers: number;
+  hours: number[]; // nombre de commandes par heure (0-23)
+  items: Record<string, [number, number]>; // nom -> [quantité, CA €]
+};
 
-export type Order = { date: Date; total: number; covers: number; items: Array<{ name: string; qty: number; total: number }> };
-
+const emptyDay = (): DaySummary => ({ ca: 0, orders: 0, covers: 0, hours: Array(24).fill(0), items: {} });
 const num = (v: unknown): number => (typeof v === "number" ? v : typeof v === "string" ? Number(v) || 0 : 0);
 
-function pickAmount(o: Json): number {
-  const price = (o.price as Json) ?? {};
-  const raw = num(price.final_amount_inc_tax ?? price.final_amount ?? o.total_inc_tax ?? o.total ?? o.amount);
-  // Zelty exprime les montants en centimes.
-  return raw / 100;
-}
+// ---------- file d'attente + reprise ----------
+let queue: Promise<unknown> = Promise.resolve();
+let last = 0;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function toOrder(o: Json): Order {
-  const items = ((o.items ?? o.contents ?? []) as Json[]).map((it) => ({
-    name: String(it.name ?? it.label ?? "?"),
-    qty: num(it.quantity ?? 1) || 1,
-    total: num((it.price as Json)?.final_amount_inc_tax ?? it.total ?? it.price) / 100,
-  }));
-  return {
-    date: new Date(String(o.created_at ?? o.date ?? o.opened_at)),
-    total: pickAmount(o),
-    covers: num(o.covers ?? o.nb_covers ?? o.guests ?? 0),
-    items,
+function zeltyGet(path: string, params: Record<string, string>): Promise<Json> {
+  const run = async (): Promise<Json> => {
+    const url = new URL(env.zeltyBase.replace(/\/$/, "") + path);
+    Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const wait = last + 1100 - Date.now();
+      if (wait > 0) await sleep(wait);
+      last = Date.now();
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${env.zeltyKey}`, Accept: "application/json" }, cache: "no-store" });
+      if (res.status === 429) { await sleep(1500 * (attempt + 1)); continue; }
+      if (!res.ok) throw new Error(`Zelty ${res.status} sur ${path}`);
+      return (await res.json()) as Json;
+    }
+    throw new Error("Zelty limite les requêtes, réessaie dans une minute");
   };
+  const p = queue.then(run, run);
+  queue = p.catch(() => undefined);
+  return p;
 }
 
-/** Commandes entre deux dates (incluses), format AAAA-MM-JJ. */
-export async function getOrders(from: string, to: string): Promise<Order[]> {
-  const out: Order[] = [];
-  let offset = 0;
-  for (let page = 0; page < 50; page++) {
-    const data = await zeltyGet("/orders", { from, to, limit: "200", offset: String(offset) });
-    const list = (data.orders ?? data.data ?? []) as Json[];
-    out.push(...list.map(toOrder));
+// Format du paramètre "expand" (expand[]=items ou expand=items) : détecté au premier appel.
+let expandKey: "expand[]" | "expand" | null = null;
+
+async function page(params: Record<string, string>, offset: number): Promise<Json[]> {
+  const base = { ...params, limit: "200", offset: String(offset) };
+  const get = async (k: "expand[]" | "expand") =>
+    ((await zeltyGet("/orders", { ...base, [k]: "items" })) as Json).orders as Json[] ?? [];
+  if (expandKey) return get(expandKey);
+  let list = await get("expand[]");
+  if (list.length && list.every((o) => !Array.isArray(o.items))) {
+    list = await get("expand");
+    if (list.some((o) => Array.isArray(o.items))) expandKey = "expand";
+  } else if (list.length) expandKey = "expand[]";
+  return list;
+}
+
+async function listOrders(params: Record<string, string>): Promise<Json[]> {
+  const out: Json[] = [];
+  for (let offset = 0; offset < 20000; offset += 200) {
+    const list = await page(params, offset);
+    out.push(...list);
     if (list.length < 200) break;
-    offset += 200;
+  }
+  return out;
+}
+
+// ---------- résumés ----------
+function addOrder(days: Map<string, DaySummary>, o: Json) {
+  if (o.status === "cancelled") return;
+  const created = String(o.created_at ?? "");
+  const day = created.slice(0, 10);
+  if (!day) return;
+  const d = days.get(day) ?? emptyDay();
+  d.ca += num((o.price as Json)?.final_amount_inc_tax) / 100;
+  d.orders += 1;
+  d.covers += num(o.seats ?? o.covers);
+  const h = Number(created.slice(11, 13));
+  if (h >= 0 && h < 24) d.hours[h] += 1;
+  for (const it of (o.items ?? []) as Json[]) {
+    const name = String(it.name ?? "?");
+    const cur = d.items[name] ?? [0, 0];
+    d.items[name] = [cur[0] + 1, cur[1] + num((it.price as Json)?.final_amount_inc_tax) / 100];
+  }
+  days.set(day, d);
+}
+
+const round = (d: DaySummary): DaySummary => ({
+  ...d,
+  ca: Math.round(d.ca * 100) / 100,
+  items: Object.fromEntries(Object.entries(d.items).map(([k, [q, t]]) => [k, [q, Math.round(t * 100) / 100]])),
+});
+
+export const parisToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
+const addDays = (iso: string, n: number) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const dayKey = (iso: string) => `zelty:day:v1:${iso}`;
+
+let todayCache: { at: number; day: string; value: DaySummary } | null = null;
+
+/** Journée en cours : commandes fermées pas encore clôturées (noz) + commandes ouvertes. */
+async function today(): Promise<DaySummary> {
+  const day = parisToday();
+  if (todayCache && todayCache.day === day && Date.now() - todayCache.at < 120_000) return todayCache.value;
+  const days = new Map<string, DaySummary>();
+  for (const o of await listOrders({ noz: "1" })) addOrder(days, o);
+  for (const o of await listOrders({ opened: "1" })) addOrder(days, o);
+  const value = round(days.get(day) ?? emptyDay());
+  todayCache = { at: Date.now(), day, value };
+  return value;
+}
+
+/** Résumés jour par jour entre deux dates incluses (AAAA-MM-JJ). */
+export async function getDays(from: string, to: string): Promise<Array<{ day: string; s: DaySummary }>> {
+  const todayIso = parisToday();
+  const wanted: string[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) wanted.push(d);
+
+  const result = new Map<string, DaySummary>();
+  const missing: string[] = [];
+  for (const d of wanted) {
+    if (d >= todayIso) continue;
+    const saved = await kvGet<DaySummary | null>(dayKey(d), null);
+    if (saved) result.set(d, saved); else missing.push(d);
+  }
+
+  // Un seul téléchargement à la fois (plusieurs blocs se chargent en parallèle) :
+  // si un autre appel est déjà en train de remplir le cache, on attend ses résultats.
+  if (missing.length) {
+    const lock = await kvGet<number>("zelty:sync", 0);
+    if (Date.now() - lock < 120_000) {
+      for (let t = 0; t < 40 && missing.length; t++) {
+        await sleep(3000);
+        for (let j = missing.length - 1; j >= 0; j--) {
+          const saved = await kvGet<DaySummary | null>(dayKey(missing[j]), null);
+          if (saved) { result.set(missing[j], saved); missing.splice(j, 1); }
+        }
+        if (Date.now() - (await kvGet<number>("zelty:sync", 0)) > 120_000) break;
+      }
+    }
+    if (missing.length) await kvSet("zelty:sync", Date.now());
+  }
+
+  // Télécharge les jours manquants par fenêtres de 31 jours max, puis les garde.
+  for (let i = 0; i < missing.length; ) {
+    const start = missing[i];
+    let end = start;
+    while (i + 1 < missing.length && missing[i + 1] <= addDays(start, 30)) end = missing[++i];
+    i++;
+    const days = new Map<string, DaySummary>();
+    for (const o of await listOrders({ from: start, to: end })) addOrder(days, o);
+    for (let d = start; d <= end; d = addDays(d, 1)) {
+      const s = round(days.get(d) ?? emptyDay());
+      result.set(d, s);
+      await kvSet(dayKey(d), s);
+    }
+    await kvSet("zelty:sync", Date.now());
+  }
+
+  if (missing.length) await kvSet("zelty:sync", 0);
+  if (to >= todayIso && from <= todayIso) result.set(todayIso, await today());
+  return wanted.map((day) => ({ day, s: result.get(day) ?? emptyDay() }));
+}
+
+export function sumDays(list: Array<{ s: DaySummary }>): DaySummary {
+  const out = emptyDay();
+  for (const { s } of list) {
+    out.ca += s.ca; out.orders += s.orders; out.covers += s.covers;
+    s.hours.forEach((n, h) => (out.hours[h] += n));
+    for (const [k, [q, t]] of Object.entries(s.items)) {
+      const cur = out.items[k] ?? [0, 0];
+      out.items[k] = [cur[0] + q, cur[1] + t];
+    }
   }
   return out;
 }

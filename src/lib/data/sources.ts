@@ -2,7 +2,7 @@
 // Une source renvoie toujours l'un des formats ci-dessous ; si un service
 // n'est pas encore connecté, elle renvoie "empty" avec la raison (jamais de faux chiffres).
 import { connected } from "../env";
-import { getOrders, type Order } from "../connectors/zelty";
+import { getDays, sumDays, parisToday, type DaySummary } from "../connectors/zelty";
 import { getForecast } from "../connectors/weather";
 import { readInvoiceLines, readInvoiceTotals } from "../connectors/google";
 import { kvGet } from "../store";
@@ -15,39 +15,29 @@ export type DataResult =
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const daysAgo = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
-const monthStart = () => { const d = new Date(); d.setDate(1); return d; };
 const DAY = ["dim", "lun", "mar", "mer", "jeu", "ven", "sam"];
+const shift = (isoDay: string, n: number) => { const d = new Date(isoDay + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const dayLabel = (isoDay: string) => { const d = new Date(isoDay + "T12:00:00Z"); return `${DAY[d.getUTCDay()]} ${d.getUTCDate()}`; };
 
-async function orders(from: Date, to: Date): Promise<Order[]> {
-  return getOrders(iso(from), iso(to));
-}
-
-function kpis(list: Order[]) {
-  const ca = list.reduce((s, o) => s + o.total, 0);
-  const covers = list.reduce((s, o) => s + o.covers, 0);
-  return { ca, covers, avg: covers ? ca / covers : list.length ? ca / list.length : 0 };
-}
-
-function byDay(list: Order[], from: Date, days: number) {
-  const map = new Map<string, number>();
-  list.forEach((o) => map.set(iso(o.date), (map.get(iso(o.date)) ?? 0) + o.total));
-  return Array.from({ length: days }, (_, i) => {
-    const d = new Date(from); d.setDate(d.getDate() + i);
-    return { label: `${DAY[d.getDay()]} ${d.getDate()}`, value: Math.round(map.get(iso(d)) ?? 0) };
-  });
+function kpi(s: DaySummary, f: string): DataResult {
+  if (f === "covers") return { kind: "kpi", value: s.covers, unit: "" };
+  if (f === "orders") return { kind: "kpi", value: s.orders, unit: "" };
+  const avg = s.covers ? s.ca / s.covers : s.orders ? s.ca / s.orders : 0;
+  return { kind: "kpi", value: Math.round(f === "ca" ? s.ca : avg), unit: "€", hint: f === "avg" ? (s.covers ? "par couvert" : "par commande") : undefined };
 }
 
 /** Requête libre utilisée par les blocs créés par la conversation : sales.query?from=&to=&group=day|month&item= */
 async function salesQuery(params: URLSearchParams): Promise<DataResult> {
-  const from = new Date(params.get("from") ?? iso(daysAgo(30)));
-  const to = new Date(params.get("to") ?? iso(new Date()));
+  const today = parisToday();
+  const from = params.get("from") ?? shift(today, -30);
+  const to = params.get("to") ?? today;
   const group = params.get("group") ?? "day";
   const item = (params.get("item") ?? "").toLowerCase();
-  const list = await orders(from, to);
+  const days = await getDays(from, to);
   const map = new Map<string, number>();
-  for (const o of list) {
-    const key = group === "month" ? iso(o.date).slice(0, 7) : iso(o.date);
-    const v = item ? o.items.filter((it) => it.name.toLowerCase().includes(item)).reduce((s, it) => s + it.qty, 0) : o.total;
+  for (const { day, s } of days) {
+    const key = group === "month" ? day.slice(0, 7) : day;
+    const v = item ? Object.entries(s.items).filter(([n]) => n.toLowerCase().includes(item)).reduce((t, [, [q]]) => t + q, 0) : s.ca;
     map.set(key, (map.get(key) ?? 0) + v);
   }
   const points = [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([label, value]) => ({ label, value: Math.round(value) }));
@@ -60,31 +50,33 @@ export async function getSource(source: string): Promise<DataResult> {
     if (key.startsWith("sales.")) {
       if (!connected.zelty()) return { kind: "empty", reason: "Zelty pas encore connecté" };
       if (key === "sales.query") return salesQuery(new URLSearchParams(query));
+      const today = parisToday();
       if (key.startsWith("sales.today.")) {
-        const k = kpis(await orders(new Date(), new Date()));
-        const f = key.split(".")[2];
-        return f === "covers" ? { kind: "kpi", value: k.covers, unit: "" } : { kind: "kpi", value: Math.round(f === "ca" ? k.ca : k.avg), unit: "€" };
+        const [{ s: d }] = await getDays(today, today);
+        return kpi(d, key.split(".")[2]);
       }
       if (key.startsWith("sales.month.")) {
-        const k = kpis(await orders(monthStart(), new Date()));
-        const f = key.split(".")[2];
-        return f === "covers" ? { kind: "kpi", value: k.covers, unit: "" } : { kind: "kpi", value: Math.round(f === "ca" ? k.ca : k.avg), unit: "€" };
+        return kpi(sumDays(await getDays(today.slice(0, 8) + "01", today)), key.split(".")[2]);
       }
       if (key === "sales.daily7" || key === "sales.daily30") {
         const n = key === "sales.daily7" ? 7 : 30;
-        const from = daysAgo(n - 1);
-        return { kind: "series", points: byDay(await orders(from, new Date()), from, n), unit: "€" };
+        const days = await getDays(shift(today, -(n - 1)), today);
+        return { kind: "series", unit: "€", points: days.map(({ day, s: d }) => ({ label: dayLabel(day), value: Math.round(d.ca) })) };
       }
       if (key === "sales.hourly") {
-        const list = await orders(new Date(), new Date());
-        const hours = Array.from({ length: 13 }, (_, i) => i + 10);
-        return { kind: "series", unit: "commandes", points: hours.map((h) => ({ label: `${h}h`, value: list.filter((o) => o.date.getHours() === h).length })) };
+        // Aujourd'hui s'il y a déjà des commandes, sinon la dernière journée travaillée.
+        const days = await getDays(shift(today, -7), today);
+        const last = [...days].reverse().find(({ s: d }) => d.orders > 0);
+        if (!last) return { kind: "empty", reason: "Aucune commande cette semaine" };
+        const hours = Array.from({ length: 14 }, (_, i) => i + 10);
+        return { kind: "series", unit: last.day === today ? "commandes aujourd'hui" : `commandes · ${dayLabel(last.day)}`, points: hours.map((h) => ({ label: `${h}h`, value: last.s.hours[h] ?? 0 })) };
       }
       if (key === "sales.top30") {
-        const list = await orders(daysAgo(29), new Date());
-        const map = new Map<string, number>();
-        list.forEach((o) => o.items.forEach((it) => map.set(it.name, (map.get(it.name) ?? 0) + it.total)));
-        return { kind: "list", items: [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([label, v]) => ({ label, value: `${Math.round(v)} €` })) };
+        const total = sumDays(await getDays(shift(today, -29), today));
+        const items = Object.entries(total.items).sort((a, b) => b[1][1] - a[1][1]).slice(0, 8);
+        return items.length
+          ? { kind: "list", items: items.map(([label, [q, t]]) => ({ label: `${label} · ${q}`, value: `${Math.round(t)} €` })) }
+          : { kind: "empty", reason: "Aucun article vendu sur 30 jours" };
       }
     }
     if (key === "weather.forecast") {
@@ -136,10 +128,10 @@ export async function getSource(source: string): Promise<DataResult> {
 
 /** Liste lisible des sources, donnée au chat pour qu'il sache quoi brancher. */
 export const SOURCE_CATALOG = `
-sales.today.ca | sales.today.covers | sales.today.avg : chiffres du jour (kpi)
-sales.month.ca | sales.month.covers | sales.month.avg : chiffres du mois (kpi)
+sales.today.ca | sales.today.covers | sales.today.avg | sales.today.orders : chiffres du jour en cours (kpi)
+sales.month.ca | sales.month.covers | sales.month.avg | sales.month.orders : chiffres du mois (kpi)
 sales.daily7 | sales.daily30 : CA par jour (series)
-sales.hourly : commandes par heure aujourd'hui (series)
+sales.hourly : commandes par heure, aujourd'hui ou dernier jour travaillé (series)
 sales.top30 : top ventes 30 jours (list)
 sales.query?from=AAAA-MM-JJ&to=AAAA-MM-JJ&group=day|month&item=mot : ventes libres ; avec item = quantités vendues des articles contenant ce mot (series)
 weather.forecast : météo 7 jours (list)
