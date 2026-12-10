@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { ResponsiveContainer, BarChart, Bar, LineChart, Line, AreaChart, Area, PieChart, Pie, Cell, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import type { Block } from "@/lib/blocks";
 import type { DataResult } from "@/lib/data/sources";
+import { useHub } from "@/components/HubContext";
 
 const GOLD = "#D2AE5C";
 const PALETTE = ["#D2AE5C", "#8C7A4E", "#E0614A", "#A8C79A", "#5A5446", "#A9C4E8"];
@@ -10,16 +11,18 @@ const fmt = (n: number, unit: string) => `${n.toLocaleString("fr-FR")}${unit ? `
 
 export default function DataBlock({ block }: { block: Block }) {
   const [data, setData] = useState<DataResult | null>(null);
+  const { dataTick } = useHub();
 
   useEffect(() => {
     if (!block.source) return;
     let alive = true;
-    fetch(`/api/data?source=${encodeURIComponent(block.source)}`)
+    // Après « Actualiser », on garde l'ancien chiffre affiché le temps de recevoir le nouveau.
+    fetch(`/api/data?source=${encodeURIComponent(block.source)}${dataTick ? `&fresh=1&t=${dataTick}` : ""}`)
       .then((r) => r.json())
       .then((d) => alive && setData(d))
       .catch(() => alive && setData({ kind: "empty", reason: "Erreur de chargement" }));
     return () => { alive = false; };
-  }, [block.source]);
+  }, [block.source, dataTick]);
 
   if (!block.source) return <Empty reason="Aucune source choisie" />;
   if (!data) return <div className="text-xs text-muted">Chargement…</div>;

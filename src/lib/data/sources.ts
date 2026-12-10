@@ -2,7 +2,7 @@
 // Une source renvoie toujours l'un des formats ci-dessous ; si un service
 // n'est pas encore connecté, elle renvoie "empty" avec la raison (jamais de faux chiffres).
 import { connected } from "../env";
-import { getDays, sumDays, parisToday, type DaySummary } from "../connectors/zelty";
+import { getDays, sumDays, parisToday, forgetToday, type DaySummary } from "../connectors/zelty";
 import { getForecast } from "../connectors/weather";
 import { readInvoiceLines, readInvoiceTotals } from "../connectors/google";
 import { kvGet } from "../store";
@@ -44,7 +44,8 @@ async function salesQuery(params: URLSearchParams): Promise<DataResult> {
   return { kind: "series", points, unit: item ? "ventes" : "€" };
 }
 
-export async function getSource(source: string): Promise<DataResult> {
+export async function getSource(source: string, opts: { fresh?: boolean } = {}): Promise<DataResult> {
+  if (opts.fresh) forgetToday();
   const [key, query] = source.split("?");
   try {
     if (key.startsWith("sales.")) {

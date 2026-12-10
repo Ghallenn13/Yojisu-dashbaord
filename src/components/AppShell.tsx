@@ -23,6 +23,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const hub = useHub();
   const [adding, setAdding] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
   const mods = MODULES.filter((m) => visibleFor(hub.user.role, m.id));
   const current = MODULES.find((m) => m.id === hub.page);
   const today = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
@@ -39,6 +40,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <Link href="/" className="font-serif text-2xl font-bold text-gold">Yojis&apos;u</Link>
         <span className="hidden sm:inline text-[11px] tracking-[3px] text-muted">HUB</span>
         <h1 className="font-serif text-2xl font-semibold ml-2 md:ml-4 flex-1 min-w-40 first-letter:uppercase">{hub.page === "accueil" ? today : current?.label}</h1>
+        {hub.page === "accueil" && !hub.editing && (
+          <button
+            onClick={() => { hub.refreshData(); setRefreshedAt(new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })); }}
+            className="rounded-lg border border-line-2 px-3 min-h-11 text-sm flex items-center gap-2"
+            title={refreshedAt ? `Actualisé à ${refreshedAt}` : "Relire la caisse et les factures"}
+          >
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            <span>Actualiser</span>
+            {refreshedAt && <span className="hidden sm:inline text-muted text-xs">{refreshedAt}</span>}
+          </button>
+        )}
         {hub.editing && (
           <>
             <button onClick={() => hub.undo()} className="rounded-lg border border-line-2 px-3 min-h-11 text-sm">Annuler</button>

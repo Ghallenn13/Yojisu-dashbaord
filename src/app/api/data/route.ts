@@ -5,7 +5,8 @@ import { getSource } from "@/lib/data/sources";
 export const maxDuration = 300;
 
 export async function GET(req: Request) {
-  const source = new URL(req.url).searchParams.get("source");
+  const params = new URL(req.url).searchParams;
+  const source = params.get("source");
   if (!source) return NextResponse.json({ kind: "empty", reason: "Source manquante" });
-  return NextResponse.json(await getSource(source));
+  return NextResponse.json(await getSource(source, { fresh: params.get("fresh") === "1" }), { headers: { "Cache-Control": "no-store" } });
 }

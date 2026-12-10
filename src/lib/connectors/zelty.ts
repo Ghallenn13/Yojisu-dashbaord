@@ -103,10 +103,23 @@ const dayKey = (iso: string) => `zelty:day:v1:${iso}`;
 
 let todayCache: { at: number; day: string; value: DaySummary } | null = null;
 
+/** Bouton « Actualiser » : relit la journée en cours (au plus une fois toutes les 20 s, pour ménager Zelty). */
+export function forgetToday() {
+  if (todayCache && Date.now() - todayCache.at > 20_000) todayCache = null;
+}
+
 /** Journée en cours : commandes fermées pas encore clôturées (noz) + commandes ouvertes. */
-async function today(): Promise<DaySummary> {
+let todayInFlight: Promise<DaySummary> | null = null;
+
+function today(): Promise<DaySummary> {
   const day = parisToday();
-  if (todayCache && todayCache.day === day && Date.now() - todayCache.at < 120_000) return todayCache.value;
+  if (todayCache && todayCache.day === day && Date.now() - todayCache.at < 120_000) return Promise.resolve(todayCache.value);
+  // Plusieurs blocs demandent le jour en même temps : un seul téléchargement.
+  if (!todayInFlight) todayInFlight = loadToday(day).finally(() => { todayInFlight = null; });
+  return todayInFlight;
+}
+
+async function loadToday(day: string): Promise<DaySummary> {
   const days = new Map<string, DaySummary>();
   for (const o of await listOrders({ noz: "1" })) addOrder(days, o);
   for (const o of await listOrders({ opened: "1" })) addOrder(days, o);
