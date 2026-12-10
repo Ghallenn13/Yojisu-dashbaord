@@ -20,7 +20,8 @@ export type BlockType =
   | "recipes"
   | "labels"
   | "veille"
-  | "settings";
+  | "settings"
+  | "accounting"; // export comptable mensuel
 
 export type Block = {
   id: string;
@@ -39,7 +40,7 @@ export type Block = {
 };
 
 export const TOOL_BLOCKS: BlockType[] = [
-  "inventory", "calendar", "chef", "studio", "invoice-drop", "supplier-compare", "contracts", "recipes", "labels", "veille", "settings",
+  "inventory", "calendar", "chef", "studio", "invoice-drop", "supplier-compare", "contracts", "recipes", "labels", "veille", "settings", "accounting",
 ];
 
 /** Sources dont la période se règle sur le bloc (sélecteur 1 j / 7 j / 30 j). */

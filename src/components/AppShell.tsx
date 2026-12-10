@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { MODULES } from "@/lib/modules";
 import { useHub } from "./HubContext";
 import ChatBar from "./ChatBar";
+import DayNav from "./DayNav";
 import AddBlockPanel from "./AddBlockPanel";
 
 const GROUPS: Array<{ id: string; label: string }> = [
@@ -26,7 +27,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
   const mods = MODULES.filter((m) => visibleFor(hub.user.role, m.id));
   const current = MODULES.find((m) => m.id === hub.page);
-  const today = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
 
   useEffect(() => {
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -39,7 +39,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       <header className="flex flex-wrap items-center gap-3 border-b border-line px-4 md:px-7 py-3">
         <Link href="/" className="font-serif text-2xl font-bold text-gold">Yojis&apos;u</Link>
         <span className="hidden sm:inline text-[11px] tracking-[3px] text-muted">HUB</span>
-        <h1 className="font-serif text-2xl font-semibold ml-2 md:ml-4 flex-1 min-w-40 first-letter:uppercase">{hub.page === "accueil" ? today : current?.label}</h1>
+        {hub.page === "accueil"
+          ? <DayNav />
+          : <h1 className="font-serif text-2xl font-semibold ml-2 md:ml-4 flex-1 min-w-40 first-letter:uppercase">{current?.label}</h1>}
         {hub.page === "accueil" && !hub.editing && (
           <button
             onClick={() => { hub.refreshData(); setRefreshedAt(new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })); }}

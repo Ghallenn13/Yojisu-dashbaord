@@ -11,6 +11,7 @@ import LabelsTool from "../modules/LabelsTool";
 import StudioTool from "../modules/StudioTool";
 import VeilleTool from "../modules/VeilleTool";
 import SettingsTool from "../modules/SettingsTool";
+import AccountingExport from "../modules/AccountingExport";
 
 export default function ToolBlock({ block }: { block: Block }) {
   switch (block.type) {
@@ -25,6 +26,7 @@ export default function ToolBlock({ block }: { block: Block }) {
     case "studio": return <StudioTool />;
     case "veille": return <VeilleTool />;
     case "settings": return <SettingsTool />;
+    case "accounting": return <AccountingExport />;
     default: return <div className="text-xs text-muted">Bloc inconnu</div>;
   }
 }

@@ -34,6 +34,7 @@ const TYPES: Array<[BlockType, string, string]> = [
   ["note", "Note", "Mémo libre"],
   ["invoice-drop", "Dépôt de facture", "Envoi vers le Drive"],
   ["calendar", "Calendrier", "Notes partagées"],
+  ["accounting", "Export comptable", "Excel du mois pour le comptable"],
 ];
 
 export default function AddBlockPanel({ onClose }: { onClose: () => void }) {

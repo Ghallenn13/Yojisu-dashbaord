@@ -49,14 +49,17 @@ async function salesQuery(params: URLSearchParams): Promise<DataResult> {
   return { kind: "series", points, unit: item ? "ventes" : "€" };
 }
 
-export async function getSource(source: string, opts: { fresh?: boolean; days?: number } = {}): Promise<DataResult> {
+export async function getSource(source: string, opts: { fresh?: boolean; days?: number; date?: string } = {}): Promise<DataResult> {
+  // Jour affiché (flèches de l'accueil) : jamais dans le futur.
+  const realToday = parisToday();
+  const viewDay = opts.date && /^\d{4}-\d{2}-\d{2}$/.test(opts.date) && opts.date < realToday ? opts.date : realToday;
   if (opts.fresh) forgetToday();
   const [key, query] = source.split("?");
   try {
     if (key.startsWith("sales.")) {
       if (!connected.zelty()) return { kind: "empty", reason: "Zelty pas encore connecté" };
       if (key === "sales.query") return salesQuery(new URLSearchParams(query));
-      const today = parisToday();
+      const today = viewDay;
       // Depuis une heure donnée aujourd'hui : sales.today.since.covers?h=18 (aussi .ca, .orders)
       if (key.startsWith("sales.today.since.")) {
         const from = Math.max(0, Math.min(23, Number(new URLSearchParams(query ?? "").get("h")) || 18));
@@ -105,7 +108,7 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
         const m = new URLSearchParams(query ?? "").get("m") ?? "orders";
         const arr = m === "covers" ? last.s.hoursCovers : m === "ca" ? last.s.hoursCa : last.s.hours;
         const what = m === "covers" ? "couverts" : m === "ca" ? "€" : "commandes";
-        return { kind: "series", unit: last.day === today ? `${what} aujourd'hui` : `${what} · ${dayLabel(last.day)}`, points: hours.map((h) => ({ label: `${h}h`, value: Math.round(arr?.[h] ?? 0) })) };
+        return { kind: "series", unit: last.day === realToday ? `${what} aujourd'hui` : `${what} · ${dayLabel(last.day)}`, points: hours.map((h) => ({ label: `${h}h`, value: Math.round(arr?.[h] ?? 0) })) };
       }
       // Période réglable sur le bloc (1, 7 ou 30 jours) ; sinon ?days= dans la source ; sinon 30 jours.
       const q = new URLSearchParams(query ?? "");
@@ -170,7 +173,7 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
     }
     if (key === "calendar.next") {
       const notes = await kvGet<Array<{ date: string; text: string; author: string; category?: string; visibility?: string }>>("notes:calendar", []);
-      const today = parisToday();
+      const today = viewDay;
       const next = notes.filter((n) => n.date >= today && (n.visibility ?? "tous") === "tous").sort((a, b) => a.date.localeCompare(b.date)).slice(0, 6);
       const tone = (c?: string) => (c === "urgent" ? "bad" : c === "verifier" ? "warn" : undefined);
       return next.length

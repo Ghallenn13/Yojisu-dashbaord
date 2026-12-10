@@ -37,7 +37,7 @@ const TOOLS: Anthropic.Tool[] = [
     input_schema: {
       type: "object",
       properties: {
-        page: { type: "string" }, type: { type: "string", enum: ["kpi", "chart", "list", "note", "shortcut"] },
+        page: { type: "string" }, type: { type: "string", enum: ["kpi", "chart", "list", "note", "shortcut", "accounting"], description: "accounting = bloc d'export comptable mensuel (Excel), sans source" },
         title: { type: "string" }, source: { type: "string" }, chart: { type: "string", enum: ["bars", "line", "area", "donut"] },
         text: { type: "string" }, href: { type: "string" }, w: { type: "number", description: "largeur sur 12 colonnes" }, h: { type: "number" },
         period: { type: "number", enum: [1, 7, 30], description: "période fixe en jours (sources sales.top*, sales.top30, sales.categories) : 1 = jour, 7 = semaine, 30 = mois" },

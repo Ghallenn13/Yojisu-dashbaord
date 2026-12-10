@@ -22,6 +22,8 @@ type Hub = {
   refreshKey: Record<string, number>;
   dataTick: number;
   refreshData: () => void;
+  viewDate: string | null; // jour affiché sur l'accueil (null = aujourd'hui)
+  setViewDate: (d: string | null) => void;
   user: { id: string; role: "admin" | "direction" | "comptable"; open?: boolean };
 };
 
@@ -40,6 +42,7 @@ export function HubProvider({ children, user }: { children: React.ReactNode; use
   const [editing, setEditing] = useState(false);
   const [refreshKey, setRefresh] = useState<Record<string, number>>({});
   const [dataTick, setDataTick] = useState(0);
+  const [viewDate, setViewDate] = useState<string | null>(null);
   const saveTimer = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const pagesRef = useRef(pages);
   pagesRef.current = pages;
@@ -78,6 +81,7 @@ export function HubProvider({ children, user }: { children: React.ReactNode; use
   const hub: Hub = {
     page, setPage, loading, editing, setEditing, refreshKey, user,
     dataTick, refreshData: () => setDataTick((t) => t + 1),
+    viewDate, setViewDate,
     blocks: pages[page] ?? [],
     setBlocks,
     updateBlock: (id, patch) => mutate(page, (bs) => bs.map((b) => (b.id === id ? { ...b, ...patch } : b))),

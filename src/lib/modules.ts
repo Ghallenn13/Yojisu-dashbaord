@@ -40,6 +40,7 @@ export const MODULES: ModuleDef[] = [
       b("l1", "list", "Prévisions météo", 8, 2, 4, 5, { source: "weather.forecast" }),
       b("c2", "chart", "Affluence par heure — aujourd'hui", 0, 7, 6, 5, { source: "sales.hourly", chart: "bars" }),
       b("l2", "list", "Top plats & boissons (30 j)", 6, 7, 6, 5, { source: "sales.top30" }),
+      b("x1", "accounting", "Export comptable", 0, 12, 6, 4),
     ],
   },
   {

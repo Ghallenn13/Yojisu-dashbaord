@@ -18,9 +18,12 @@ export type DaySummary = {
   hoursCovers: number[]; // couverts par heure
   items: Record<string, [number, number]>; // nom -> [quantité, CA €]
   modes: Record<string, [number, number, number]>; // mode Zelty (eat_in, takeaway, delivery…) -> [commandes, CA €, couverts]
+  caHT: number; // CA hors taxes
+  taxes: Record<string, [number, number]>; // taux TVA (ex. "10") -> [base HT €, TVA €]
+  payments: Record<string, number>; // mode de règlement (CB, Espèces, Ticket resto…) -> montant €
 };
 
-const emptyDay = (): DaySummary => ({ ca: 0, orders: 0, covers: 0, hours: Array(24).fill(0), hoursCa: Array(24).fill(0), hoursCovers: Array(24).fill(0), items: {}, modes: {} });
+const emptyDay = (): DaySummary => ({ ca: 0, orders: 0, covers: 0, hours: Array(24).fill(0), hoursCa: Array(24).fill(0), hoursCovers: Array(24).fill(0), items: {}, modes: {}, caHT: 0, taxes: {}, payments: {} });
 const num = (v: unknown): number => (typeof v === "number" ? v : typeof v === "string" ? Number(v) || 0 : 0);
 
 // ---------- file d'attente + reprise ----------
@@ -28,10 +31,10 @@ let queue: Promise<unknown> = Promise.resolve();
 let last = 0;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function zeltyGet(path: string, params: Record<string, string>): Promise<Json> {
+function zeltyGet(path: string, params: Record<string, string> | Array<[string, string]>): Promise<Json> {
   const run = async (): Promise<Json> => {
     const url = new URL(env.zeltyBase.replace(/\/$/, "") + path);
-    Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+    (Array.isArray(params) ? params : Object.entries(params)).forEach(([k, v]) => url.searchParams.append(k, v));
     for (let attempt = 0; attempt < 4; attempt++) {
       const wait = last + 1100 - Date.now();
       if (wait > 0) await sleep(wait);
@@ -48,20 +51,28 @@ function zeltyGet(path: string, params: Record<string, string>): Promise<Json> {
   return p;
 }
 
-// Format du paramètre "expand" (expand[]=items ou expand=items) : détecté au premier appel.
-let expandKey: "expand[]" | "expand" | null = null;
+// Format du paramètre "expand" pour avoir les articles ET les règlements : détecté au premier appel.
+type ExpandStyle = (base: Array<[string, string]>) => Array<[string, string]>;
+const EXPAND_STYLES: ExpandStyle[] = [
+  (b) => [...b, ["expand[]", "items"], ["expand[]", "transactions"]],
+  (b) => [...b, ["expand", "items,transactions"]],
+  (b) => [...b, ["expand", "items"], ["expand", "transactions"]],
+];
+let expandStyle: ExpandStyle | null = null;
 
 async function page(params: Record<string, string>, offset: number): Promise<Json[]> {
-  const base = { ...params, limit: "200", offset: String(offset) };
-  const get = async (k: "expand[]" | "expand") =>
-    ((await zeltyGet("/orders", { ...base, [k]: "items" })) as Json).orders as Json[] ?? [];
-  if (expandKey) return get(expandKey);
-  let list = await get("expand[]");
-  if (list.length && list.every((o) => !Array.isArray(o.items))) {
-    list = await get("expand");
-    if (list.some((o) => Array.isArray(o.items))) expandKey = "expand";
-  } else if (list.length) expandKey = "expand[]";
-  return list;
+  const base: Array<[string, string]> = [...Object.entries(params), ["limit", "200"], ["offset", String(offset)]];
+  const get = async (st: ExpandStyle) => ((await zeltyGet("/orders", st(base))).orders as Json[]) ?? [];
+  if (expandStyle) return get(expandStyle);
+  let first: Json[] | null = null;
+  for (const st of EXPAND_STYLES) {
+    const list = await get(st);
+    first ??= list;
+    if (!list.length) return list;
+    if (list.some((o) => Array.isArray(o.items)) && list.some((o) => Array.isArray(o.transactions))) { expandStyle = st; return list; }
+  }
+  expandStyle = EXPAND_STYLES[0];
+  return first ?? [];
 }
 
 async function listOrders(params: Record<string, string>): Promise<Json[]> {
@@ -86,6 +97,29 @@ function addOrder(days: Map<string, DaySummary>, o: Json) {
   d.ca += amount;
   d.orders += 1;
   d.covers += seats;
+  d.caHT += num((o.price as Json)?.final_amount_exc_tax) / 100;
+  // TVA par taux, depuis les articles ; ramenée au total du ticket s'il y a une remise globale.
+  const perRate: Record<string, [number, number]> = {};
+  let itemsTtc = 0;
+  for (const it of (o.items ?? []) as Json[]) {
+    const pr = (it.price as Json) ?? {};
+    const ttc = num(pr.final_amount_inc_tax) / 100;
+    const tax = (pr.tax as Json) ?? {};
+    const rate = String(num(tax.tax_rate) / 100);
+    const tva = num(tax.tax_amount) / 100;
+    const cur = perRate[rate] ?? [0, 0];
+    perRate[rate] = [cur[0] + ttc, cur[1] + tva];
+    itemsTtc += ttc;
+  }
+  const ratio = itemsTtc > 0 ? amount / itemsTtc : 1;
+  for (const [rate, [ttc, tva]] of Object.entries(perRate)) {
+    const cur = d.taxes[rate] ?? [0, 0];
+    d.taxes[rate] = [cur[0] + (ttc - tva) * ratio, cur[1] + tva * ratio];
+  }
+  for (const t of (o.transactions ?? []) as Json[]) {
+    const method = String((t.method as Json)?.name ?? t.method_name ?? t.method ?? "Autre");
+    d.payments[method] = (d.payments[method] ?? 0) + num(t.price ?? t.amount) / 100;
+  }
   const mode = String(o.mode ?? "autre");
   const m = d.modes[mode] ?? [0, 0, 0];
   d.modes[mode] = [m[0] + 1, m[1] + amount, m[2] + seats];
@@ -105,12 +139,15 @@ const round = (d: DaySummary): DaySummary => ({
   items: Object.fromEntries(Object.entries(d.items).map(([k, [q, t]]) => [k, [q, Math.round(t * 100) / 100]])),
   modes: Object.fromEntries(Object.entries(d.modes).map(([k, [n, t, c]]) => [k, [n, Math.round(t * 100) / 100, c]])),
   hoursCa: d.hoursCa.map((v) => Math.round(v * 100) / 100),
+  caHT: Math.round(d.caHT * 100) / 100,
+  taxes: Object.fromEntries(Object.entries(d.taxes).map(([k, [b, t]]) => [k, [Math.round(b * 100) / 100, Math.round(t * 100) / 100]])),
+  payments: Object.fromEntries(Object.entries(d.payments).map(([k, v]) => [k, Math.round(v * 100) / 100])),
 });
 
 export const parisToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
 const addDays = (iso: string, n: number) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-// v3 : répartition par mode, CA et couverts par heure.
-const dayKey = (iso: string) => `zelty:day:v3:${iso}`;
+// v4 : modes, heures, TVA par taux et modes de règlement (export comptable).
+const dayKey = (iso: string) => `zelty:day:v4:${iso}`;
 
 let todayCache: { at: number; day: string; value: DaySummary } | null = null;
 
@@ -202,6 +239,9 @@ export function sumDays(list: Array<{ s: DaySummary }>): DaySummary {
       const cur = out.items[k] ?? [0, 0];
       out.items[k] = [cur[0] + q, cur[1] + t];
     }
+    out.caHT += s.caHT ?? 0;
+    for (const [k, [b, t]] of Object.entries(s.taxes ?? {})) { const cur = out.taxes[k] ?? [0, 0]; out.taxes[k] = [cur[0] + b, cur[1] + t]; }
+    for (const [k, v] of Object.entries(s.payments ?? {})) out.payments[k] = (out.payments[k] ?? 0) + v;
     for (const [k, [n, t, c]] of Object.entries(s.modes ?? {})) {
       const cur = out.modes[k] ?? [0, 0, 0];
       out.modes[k] = [cur[0] + n, cur[1] + t, cur[2] + c];
@@ -277,3 +317,19 @@ export const categoryOfItem = (name: string, map: Record<string, Category>): Cat
   if (c && c !== "autre") return c;
   return KEYWORDS.find(([re]) => re.test(k))?.[1] ?? "autre";
 };
+
+/** Clôtures de caisse (Z) : CA et TVA officiels par jour, pour contrôler l'export comptable. */
+export async function getClosures(from: string, to: string): Promise<Record<string, { ttc: number; tva: number }>> {
+  let list = ((await zeltyGet("/closures", { after: from, before: to, limit: "500" })).closures ?? []) as Json[];
+  if (!list.some((c) => String(c.date ?? "") >= from && String(c.date ?? "") <= to)) {
+    list = ((await zeltyGet("/closures", { from, to, limit: "500" })).closures ?? []) as Json[];
+  }
+  const out: Record<string, { ttc: number; tva: number }> = {};
+  for (const c of list) {
+    const day = String(c.date ?? "").slice(0, 10);
+    if (!day || day < from || day > to) continue;
+    const cur = out[day] ?? { ttc: 0, tva: 0 };
+    out[day] = { ttc: cur.ttc + num(c.turnover) / 100, tva: cur.tva + num(c.taxes) / 100 };
+  }
+  return out;
+}

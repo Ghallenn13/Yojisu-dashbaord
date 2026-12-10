@@ -8,5 +8,5 @@ export async function GET(req: Request) {
   const params = new URL(req.url).searchParams;
   const source = params.get("source");
   if (!source) return NextResponse.json({ kind: "empty", reason: "Source manquante" });
-  return NextResponse.json(await getSource(source, { fresh: params.get("fresh") === "1", days: Number(params.get("days")) || undefined }), { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json(await getSource(source, { fresh: params.get("fresh") === "1", days: Number(params.get("days")) || undefined, date: params.get("date") ?? undefined }), { headers: { "Cache-Control": "no-store" } });
 }
