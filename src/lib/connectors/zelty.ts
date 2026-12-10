@@ -207,9 +207,9 @@ export function sumDays(list: Array<{ s: DaySummary }>): DaySummary {
 
 // ---------- catégories du catalogue (plats, boissons, desserts…) ----------
 // Déduites de l'arbre des catégories Zelty : Bar → boissons (sauf Desserts), Entrée, Plats/Poissons, Boutique.
-export type Category = "entrees" | "plats" | "boissons" | "desserts" | "boutique" | "autre";
+export type Category = "entrees" | "plats" | "formules" | "boissons" | "desserts" | "boutique" | "autre";
 export const CATEGORY_LABEL: Record<Category, string> = {
-  entrees: "Entrées", plats: "Plats", boissons: "Boissons", desserts: "Desserts", boutique: "Boutique", autre: "Autre",
+  entrees: "Entrées", plats: "Plats", formules: "Formules", boissons: "Boissons", desserts: "Desserts", boutique: "Boutique", autre: "Autre",
 };
 
 type Tag = { id: number; name: string; id_parent: number | null };
@@ -235,7 +235,7 @@ function categoryOfTags(tagIds: number[], tags: Map<number, Tag>): Category {
 /** Nom de plat (normalisé) → catégorie. Gardé 24 h. */
 export async function getCategories(): Promise<Record<string, Category>> {
   if (catalogMem && Date.now() - catalogMem.at < 86_400_000) return catalogMem.map;
-  const saved = await kvGet<{ at: number; map: Record<string, Category> } | null>("zelty:catalog:v1", null);
+  const saved = await kvGet<{ at: number; map: Record<string, Category> } | null>("zelty:catalog:v2", null);
   if (saved && Date.now() - saved.at < 86_400_000) { catalogMem = saved; return saved.map; }
   const tagRes = await zeltyGet("/catalog/tags", { show_all: "1", all_restaurants: "1" });
   const tags = new Map<number, Tag>(((tagRes.tags ?? []) as Tag[]).map((t) => [t.id, t]));
@@ -243,12 +243,32 @@ export async function getCategories(): Promise<Record<string, Category>> {
   for (let offset = 0; offset < 20000; offset += 2500) {
     const res = await zeltyGet("/catalog/dishes", { limit: "2500", offset: String(offset), show_all: "1", all_restaurants: "1" });
     const list = (res.dishes ?? []) as Dish[];
-    for (const d of list) map[normName(d.name)] = categoryOfTags(d.tags ?? [], tags);
+    for (const d of list) {
+      const k = normName(d.name);
+      const c = categoryOfTags(d.tags ?? [], tags);
+      if (c !== "autre" || !map[k]) map[k] = c; // un doublon sans catégorie n'écrase pas une catégorie connue
+    }
     if (list.length < 2500) break;
   }
+  // Les formules (menus Zelty) forment leur propre catégorie.
+  try {
+    const res = await zeltyGet("/catalog/menus", { limit: "2500", show_all: "1", all_restaurants: "1" });
+    for (const m of (res.menus ?? []) as Dish[]) map[normName(m.name)] = "formules";
+  } catch { /* pas de menus : on garde le reste */ }
   const value = { at: Date.now(), map };
   catalogMem = value;
-  await kvSet("zelty:catalog:v1", value);
+  await kvSet("zelty:catalog:v2", value);
   return map;
 }
-export const categoryOfItem = (name: string, map: Record<string, Category>): Category => map[normName(name)] ?? "autre";
+// Secours par mots-clés quand un article n'a pas de catégorie dans Zelty.
+const KEYWORDS: Array<[RegExp, Category]> = [
+  [/\b(cafe|the|jus|coca|soda|eau|limonade|ramune|biere|kirin|asahi|sapporo|sake|vin|champagne|whisky|cocktail|umeshu|calpis|perrier|ginger)\b/, "boissons"],
+  [/\b(mochi|glace|panna|creme brulee|dessert|patisserie|dorayaki|daifuku|tiramisu)\b/, "desserts"],
+  [/\bmenu\b/, "formules"],
+];
+export const categoryOfItem = (name: string, map: Record<string, Category>): Category => {
+  const k = normName(name);
+  const c = map[k];
+  if (c && c !== "autre") return c;
+  return KEYWORDS.find(([re]) => re.test(k))?.[1] ?? "autre";
+};

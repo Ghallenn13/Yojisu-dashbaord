@@ -173,7 +173,7 @@ sales.month.ca | sales.month.covers | sales.month.avg | sales.month.orders : chi
 sales.daily7 | sales.daily30 : CA par jour (series)
 sales.hourly : commandes par heure, aujourd'hui ou dernier jour travaillé (series)
 sales.top30 : top ventes, tous articles (list)
-sales.top?cat=boissons | sales.top?cat=plats | sales.top?cat=entrees | sales.top?cat=desserts | sales.top?cat=boutique : top ventes d'une catégorie Zelty (list) ; ajouter &by=qty pour classer par quantité, &n=10 pour le nombre de lignes
+sales.top?cat=boissons | sales.top?cat=plats | sales.top?cat=entrees | sales.top?cat=formules | sales.top?cat=desserts | sales.top?cat=boutique : top ventes d'une catégorie Zelty (list) ; ajouter &by=qty pour classer par quantité, &n=10 pour le nombre de lignes
 sales.categories : CA par catégorie (plats, boissons, desserts…) (series, idéal en anneau)
 → Pour sales.top*, sales.top30 et sales.categories, la période se règle sur le bloc avec period = 1, 7 ou 30 (jours) : un sélecteur 1 j / 7 j / 30 j apparaît alors sur le bloc.
 sales.query?from=AAAA-MM-JJ&to=AAAA-MM-JJ&group=day|month&item=mot : ventes libres ; avec item = quantités vendues des articles contenant ce mot (series)

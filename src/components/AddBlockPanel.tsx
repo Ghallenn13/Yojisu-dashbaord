@@ -15,6 +15,7 @@ const SOURCES: Array<{ id: string; label: string; kinds: BlockType[] }> = [
   { id: "sales.top30", label: "Top ventes (tous articles)", kinds: ["list"] },
   { id: "sales.top?cat=plats", label: "Top plats", kinds: ["list"] },
   { id: "sales.top?cat=entrees", label: "Top entrées", kinds: ["list"] },
+  { id: "sales.top?cat=formules", label: "Top formules", kinds: ["list"] },
   { id: "sales.top?cat=boissons", label: "Top boissons", kinds: ["list"] },
   { id: "sales.top?cat=desserts", label: "Top desserts", kinds: ["list"] },
   { id: "sales.top?cat=boutique", label: "Top boutique", kinds: ["list"] },
