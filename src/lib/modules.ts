@@ -47,7 +47,7 @@ export const MODULES: ModuleDef[] = [
     topics: "factures, bons de livraison, fournisseurs, prix d'achat, hausses de prix, Metro, Promocash, comparaison fournisseurs",
     defaultBlocks: [
       b("d1", "invoice-drop", "Factures & bons de livraison", 0, 0, 12, 4),
-      b("c1", "chart", "Dépenses par fournisseur", 0, 4, 6, 5, { source: "purchases.bySupplier", chart: "donut" }),
+      b("c1", "chart", "Dépenses par fournisseur (3 mois)", 0, 4, 6, 5, { source: "purchases.bySupplier", chart: "donut" }),
       b("l1", "list", "Hausses de prix récentes", 6, 4, 6, 5, { source: "purchases.priceChanges" }),
       b("s1", "supplier-compare", "Comparer mes fournisseurs", 0, 9, 12, 7),
     ],

@@ -17,22 +17,16 @@ Tout ce qui utilise Claude passe par **ta clé API** (crédits de la Console), j
 3. **Project Settings › API** : note l'**URL** et la clé **service_role** (secrète).
 
 ### 2. Google (dépôt des factures + lecture des prix)
-Le hub passe par un petit script Google qui tourne avec **ton** compte (pas de console Google Cloud à configurer).
-1. Va sur script.google.com › **Nouveau projet**, nomme-le « Yojis'u Hub ».
-2. Remplace tout le contenu par celui de `google-apps-script/hub-bridge.gs`.
-3. En haut du script, remplis les 3 valeurs :
-   - `SECRET` : une longue phrase secrète de ton choix (tu la remettras dans Vercel) ;
-   - `INBOX_FOLDER_ID` : l'ID du dossier « A traiter » (dans son URL, après `/folders/`) ;
-   - `SHEET_ID` : l'ID de la feuille des factures (dans son URL, entre `/d/` et `/edit`).
-4. **Déployer › Nouveau déploiement** › type **Application Web** :
-   - Exécuter en tant que : **Moi** ;
-   - Qui a accès : **Tout le monde** (le script refuse toute requête sans la phrase secrète).
-5. Autorise l'accès quand Google le demande, puis copie l'**URL de l'application Web** (elle se termine par `/exec`).
+Le hub passe par un petit script Google qui tourne avec le compte du resto (admin@yojisu.com).
+1. script.google.com › **Nouveau projet** « Yojis'u Hub », puis colle le contenu de `google-apps-script/hub-bridge.gs`.
+2. Remplis en haut du script : `SECRET` (phrase secrète), l'ID du dossier « À traiter », l'ID de la feuille
+   « Historique prix fournisseurs » et l'ID de l'« Échéancier ».
+3. **Déployer › Nouveau déploiement › Application Web** : exécuter en tant que **Moi**, accès **Tout le monde**
+   (le script refuse toute requête sans la phrase secrète). Autorise, puis copie l'URL qui finit par `/exec`.
 
-> La feuille des factures doit avoir un onglet **Lignes** avec les colonnes :
-> `date | fournisseur | produit | unité | quantité | prix unitaire HT | source`.
-> C'est là que le hub lit les prix (inventaire, comparaison des fournisseurs, hausses de prix).
-> Si tes scripts n'écrivent pas encore ces lignes, c'est le prochain petit ajout à faire.
+Le hub lit ainsi directement ce que tes scripts tiennent déjà à jour :
+- les prix unitaires (onglet *Historique*) → inventaire, comparaison des fournisseurs, hausses de prix ;
+- les montants des factures (onglets mensuels de l'échéancier) → dépenses par fournisseur.
 
 ### 3. Vercel (hébergement, gratuit)
 1. Crée un compte sur vercel.com avec ton compte GitHub.

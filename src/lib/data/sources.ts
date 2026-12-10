@@ -4,7 +4,7 @@
 import { connected } from "../env";
 import { getOrders, type Order } from "../connectors/zelty";
 import { getForecast } from "../connectors/weather";
-import { readInvoiceLines } from "../connectors/google";
+import { readInvoiceLines, readInvoiceTotals } from "../connectors/google";
 import { kvGet } from "../store";
 
 export type DataResult =
@@ -93,12 +93,14 @@ export async function getSource(source: string): Promise<DataResult> {
     }
     if (key.startsWith("purchases.")) {
       if (!connected.sheet()) return { kind: "empty", reason: "Feuille des factures pas encore connectée" };
-      const lines = await readInvoiceLines();
       if (key === "purchases.bySupplier") {
+        const since = iso(daysAgo(90));
         const map = new Map<string, number>();
-        lines.forEach((l) => map.set(l.supplier, (map.get(l.supplier) ?? 0) + l.qty * l.unitPrice));
-        return { kind: "series", unit: "€", points: [...map.entries()].map(([label, value]) => ({ label, value: Math.round(value) })) };
+        (await readInvoiceTotals()).filter((t) => t.date >= since).forEach((t) => map.set(t.supplier, (map.get(t.supplier) ?? 0) + t.amountTTC));
+        const points = [...map.entries()].sort((a, b) => b[1] - a[1]).map(([label, value]) => ({ label, value: Math.round(value) }));
+        return points.length ? { kind: "series", unit: "€ TTC", points } : { kind: "empty", reason: "Aucune facture sur les 3 derniers mois" };
       }
+      const lines = await readInvoiceLines();
       if (key === "purchases.priceChanges") {
         const last = new Map<string, { prev?: number; cur: number }>();
         [...lines].sort((a, b) => a.date.localeCompare(b.date)).forEach((l) => {
@@ -141,7 +143,7 @@ sales.hourly : commandes par heure aujourd'hui (series)
 sales.top30 : top ventes 30 jours (list)
 sales.query?from=AAAA-MM-JJ&to=AAAA-MM-JJ&group=day|month&item=mot : ventes libres ; avec item = quantités vendues des articles contenant ce mot (series)
 weather.forecast : météo 7 jours (list)
-purchases.bySupplier : dépenses par fournisseur (series)
+purchases.bySupplier : dépenses TTC par fournisseur sur 3 mois, d'après l'échéancier (series)
 purchases.priceChanges : hausses/baisses de prix d'achat (list)
 contracts.upcoming : prochaines échéances de contrats (list)
 calendar.next : prochaines notes du calendrier (list)

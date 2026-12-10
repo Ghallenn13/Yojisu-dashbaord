@@ -1,22 +1,27 @@
 /**
  * Yojis'u Hub — pont Google Drive / Sheets
  * ----------------------------------------
- * Ce script tourne avec TON compte Google : il dépose les factures dans
- * « A traiter » et renvoie au hub les lignes de factures (prix).
+ * Ce script tourne avec le compte Google du resto : il dépose les factures
+ * dans « À traiter » et renvoie au hub les prix et les montants de factures
+ * déjà relevés par tes scripts.
  *
  * Installation : voir le README du dépôt (étape 2).
  */
 
-// 1. Colle ici une longue phrase secrète (la même que DRIVE_BRIDGE_SECRET dans Vercel).
+// Phrase secrète (la même que DRIVE_BRIDGE_SECRET dans Vercel).
 const SECRET = 'COLLE_ICI_TON_SECRET';
 
-// 2. ID du dossier « A traiter » (dans son URL, après /folders/).
+// Dossier Drive « À traiter » (ID dans son URL, après /folders/).
 const INBOX_FOLDER_ID = 'COLLE_ICI_L_ID_DU_DOSSIER';
 
-// 3. ID de la feuille des factures (dans son URL, entre /d/ et /edit).
-//    Elle doit contenir un onglet « Lignes » :
-//    date | fournisseur | produit | unité | quantité | prix unitaire HT | source
-const SHEET_ID = 'COLLE_ICI_L_ID_DE_LA_FEUILLE';
+// Feuille « Historique prix fournisseurs » — onglet Historique :
+// Date facture | Fournisseur | Produit | Libellé facture | Unité | Prix unitaire HT | N° facture
+const PRICES_SHEET_ID = 'COLLE_ICI_L_ID_HISTORIQUE_PRIX';
+
+// Feuille « Échéancier » — un onglet par mois :
+// Fournisseur | N° facture | Date facture | Montant TTC | …
+const ECHEANCIER_SHEET_ID = 'COLLE_ICI_L_ID_ECHEANCIER';
+const ECHEANCIER_SKIP = ['⚠️ À traiter', 'Suivi traitement', 'Actions Drive'];
 
 function doPost(e) {
   let body;
@@ -35,18 +40,32 @@ function doPost(e) {
     return json({ id: file.getId(), link: file.getUrl() });
   }
 
-  if (body.action === 'lines') {
-    const sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName('Lignes');
+  if (body.action === 'prices') {
+    const sheet = SpreadsheetApp.openById(PRICES_SHEET_ID).getSheetByName('Historique');
     if (!sheet) return json({ rows: [] });
-    const rows = sheet.getDataRange().getValues().slice(1).map(function (r) {
-      return r.map(function (v) {
-        return v instanceof Date ? Utilities.formatDate(v, 'Europe/Paris', 'yyyy-MM-dd') : v;
+    return json({ rows: clean(sheet.getDataRange().getValues().slice(1)) });
+  }
+
+  if (body.action === 'invoices') {
+    const rows = [];
+    SpreadsheetApp.openById(ECHEANCIER_SHEET_ID).getSheets().forEach(function (sh) {
+      if (ECHEANCIER_SKIP.indexOf(sh.getName()) >= 0) return;
+      clean(sh.getDataRange().getValues().slice(1)).forEach(function (r) {
+        if (r[0] && r[3] !== '') rows.push([r[0], r[1], r[2], r[3]]);
       });
     });
     return json({ rows: rows });
   }
 
   return json({ error: 'action inconnue' });
+}
+
+function clean(rows) {
+  return rows.map(function (r) {
+    return r.map(function (v) {
+      return v instanceof Date ? Utilities.formatDate(v, 'Europe/Paris', 'yyyy-MM-dd') : v;
+    });
+  });
 }
 
 function json(obj) {

@@ -32,7 +32,7 @@ export default function SupplierCompare() {
         <select value={months} onChange={(e) => setMonths(Number(e.target.value))} className="rounded-lg border border-line-2 bg-bg px-3 min-h-9 text-xs">
           <option value={1}>Dernier mois</option><option value={3}>3 derniers mois</option><option value={6}>6 derniers mois</option><option value={12}>12 derniers mois</option>
         </select>
-        <span className="text-muted">Seuls les fournisseurs avec des factures apparaissent.</span>
+        <span className="text-muted">Seuls les fournisseurs avec des factures apparaissent. Économie estimée sur 1 unité par achat.</span>
       </div>
       <div className="overflow-auto rounded-lg">
         <table className="sheet w-full min-w-[620px] text-sm">
@@ -41,7 +41,7 @@ export default function SupplierCompare() {
             <th scope="col" className="text-right w-[16%]">{a}</th>
             <th scope="col" className="text-right w-[16%]">{b}</th>
             <th scope="col" className="text-left w-[16%]">Le moins cher</th>
-            <th scope="col" className="text-right w-[18%]">Économie / mois</th>
+            <th scope="col" className="text-right w-[18%]">Économie / mois (est.)</th>
           </tr></thead>
           <tbody>
             {data.rows.length === 0 && <tr><td colSpan={5} className="text-center text-[#5c5a52]">Aucun produit commun sur la période</td></tr>}
