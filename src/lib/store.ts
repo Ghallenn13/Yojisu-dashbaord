@@ -25,7 +25,11 @@ async function readFile(): Promise<Record<string, unknown>> {
 export async function kvGet<T>(key: string, fallback: T): Promise<T> {
   if (connected.supabase()) {
     const { data, error } = await sb().from("kv").select("value").eq("key", key).maybeSingle();
-    if (error) throw new Error(`Supabase : ${error.message}`);
+    if (error) {
+      // Lecture impossible : on affiche quand même la page avec les valeurs par défaut.
+      console.error(`Supabase (lecture ${key}) : ${error.message}`);
+      return fallback;
+    }
     return (data?.value as T) ?? fallback;
   }
   const all = await readFile();

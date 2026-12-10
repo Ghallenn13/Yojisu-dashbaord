@@ -19,3 +19,6 @@ create table if not exists public.kv (
 
 -- Seul le serveur (clé service_role) lit et écrit : on ferme l'accès public.
 alter table public.kv enable row level security;
+
+-- Droits du serveur sur la table (nécessaire sur les projets Supabase récents).
+grant select, insert, update, delete on public.kv to service_role;
