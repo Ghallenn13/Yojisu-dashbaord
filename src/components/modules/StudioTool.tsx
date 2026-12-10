@@ -2,8 +2,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useHub } from "../HubContext";
 import { btnGold, btnLine, getJson, input, pill, sendJson } from "../ui";
+import { BASE_PARAMS, type StyleParams } from "@/lib/studio";
 
-type Preset = { id: string; kind: "fond" | "retouche"; label: string; instruction: string; createdBy?: string };
+type Preset = { id: string; kind: "fond" | "retouche"; label: string; instruction: string; createdBy?: string; params?: StyleParams };
+type Photo = { src: string; name: string; selected: boolean };
+type Result = { name: string; before: string; url: string; blob: Blob };
 type Sheet = Record<string, string>;
 
 // Fonds et retouches de base. Ceux créés par la conversation s'ajoutent à la liste.
@@ -19,7 +22,9 @@ export default function StudioTool() {
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const [images, setImages] = useState<string[]>([]);
+  const [images, setImages] = useState<Photo[]>([]);
+  const [results, setResults] = useState<Result[]>([]);
+  const [progress, setProgress] = useState<string | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [presets, setPresets] = useState<Preset[]>([]);
   const [chosen, setChosen] = useState<string[]>(["beige", "detour", "ombre"]);
@@ -32,14 +37,16 @@ export default function StudioTool() {
     setBusy(true); setMsg(null);
     try {
       const d = await sendJson<{ images: string[]; sheet: Sheet | null; warning?: string }>("/api/studio/import", "POST", { url });
-      setImages(d.images); setSheet(d.sheet); if (d.warning) setMsg(d.warning);
+      // Les photos du site passent par le Hub pour pouvoir être retravaillées.
+      setImages(d.images.map((u, i) => ({ src: `/api/studio/image?url=${encodeURIComponent(u)}`, name: `${(d.sheet?.title ?? "produit").slice(0, 40)} ${i + 1}`, selected: true })));
+      setSheet(d.sheet); if (d.warning) setMsg(d.warning);
     } catch (e) { setMsg(e instanceof Error ? e.message : "Erreur"); }
     finally { setBusy(false); }
   }
 
   function fromDevice(files: FileList | null) {
     if (!files) return;
-    setImages((prev) => [...Array.from(files).map((f) => URL.createObjectURL(f)), ...prev]);
+    setImages((prev) => [...Array.from(files).map((f) => ({ src: URL.createObjectURL(f), name: f.name.replace(/\.[^.]+$/, ""), selected: true })), ...prev]);
   }
 
   async function removePreset(id: string) {
@@ -48,7 +55,53 @@ export default function StudioTool() {
     await sendJson("/api/kv", "PUT", { key: "studio:presets", value: next });
   }
 
-  const toggle = (id: string) => setChosen(chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]);
+  // Un seul fond à la fois ; les retouches se cumulent.
+  const toggle = (id: string) => {
+    const p = all.find((x) => x.id === id);
+    if (chosen.includes(id)) return setChosen(chosen.filter((x) => x !== id));
+    const others = p?.kind === "fond" ? chosen.filter((x) => all.find((y) => y.id === x)?.kind !== "fond") : chosen;
+    setChosen([...others, id]);
+  };
+
+  async function paramsOf(p: Preset): Promise<StyleParams> {
+    if (BASE_PARAMS[p.id]) return BASE_PARAMS[p.id];
+    if (p.params) return p.params;
+    const d = await sendJson<{ params: StyleParams }>("/api/studio/style", "POST", { id: p.id });
+    setPresets((list) => list.map((x) => (x.id === p.id ? { ...x, params: d.params } : x)));
+    return d.params;
+  }
+
+  const selected = images.filter((i) => i.selected);
+  async function run() {
+    setMsg(null); setResults([]);
+    try {
+      const { processPhoto } = await import("@/lib/studio");
+      const styles = await Promise.all(all.filter((p) => chosen.includes(p.id)).map(paramsOf));
+      const out: Result[] = [];
+      for (let i = 0; i < selected.length; i++) {
+        setProgress(i === 0 ? "Chargement du détourage… (la 1re fois, environ 115 Mo à télécharger, ensuite c'est immédiat)" : `Photo ${i + 1} / ${selected.length}…`);
+        const blob = await processPhoto(selected[i].src, styles, (pct) => setProgress(`Chargement du détourage… ${pct} % (1re fois seulement)`));
+        setProgress(`Photo ${i + 1} / ${selected.length}…`);
+        out.push({ name: selected[i].name, before: selected[i].src, url: URL.createObjectURL(blob), blob });
+        setResults([...out]);
+      }
+    } catch (e) {
+      setMsg(e instanceof Error ? `Traitement impossible : ${e.message}` : "Traitement impossible");
+    } finally { setProgress(null); }
+  }
+
+  const ext = (b: Blob) => (b.type === "image/png" ? "png" : "jpg");
+  const safe = (n: string) => n.replace(/[^\p{L}\p{N} ._-]/gu, " ").replace(/\s+/g, " ").trim() || "photo";
+  function save(r: Result) {
+    const a = document.createElement("a"); a.href = r.url; a.download = `${safe(r.name)}.${ext(r.blob)}`; a.click();
+  }
+  async function saveAll() {
+    const JSZip = (await import("jszip")).default;
+    const zip = new JSZip();
+    results.forEach((r, i) => zip.file(`${String(i + 1).padStart(2, "0")} ${safe(r.name)}.${ext(r.blob)}`, r.blob));
+    const blob = await zip.generateAsync({ type: "blob" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "photos Yojisu.zip"; a.click();
+  }
   const field = (k: string, l: string, rows = 1) => (
     <label className="flex flex-col gap-1 text-xs text-muted">{l}
       {rows > 1
@@ -88,14 +141,45 @@ export default function StudioTool() {
 
       <div className="flex flex-wrap gap-4">
         <div className="flex-[2] min-w-72">
-          <div className="text-sm font-semibold mb-2">Photos ({images.length})</div>
+          <div className="flex items-center gap-3 mb-2">
+            <span className="text-sm font-semibold">Photos ({selected.length} / {images.length} sélectionnées)</span>
+            {images.length > 0 && <span className="text-xs text-muted">clique une photo pour l&apos;inclure ou l&apos;exclure (ex. photos de mise en scène)</span>}
+          </div>
           <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-            {images.map((src, i) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img key={i} src={src} alt={`Photo ${i + 1}`} className="aspect-square w-full object-cover rounded-lg bg-[#e8dcc6]" />
+            {images.map((im, i) => (
+              <button key={i} onClick={() => setImages(images.map((x, j) => (j === i ? { ...x, selected: !x.selected } : x)))} aria-pressed={im.selected} aria-label={`${im.selected ? "Exclure" : "Inclure"} la photo ${i + 1}`} className={`relative rounded-lg overflow-hidden border-2 ${im.selected ? "border-gold" : "border-transparent opacity-40"}`}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={im.src} alt="" className="aspect-square w-full object-cover bg-[#e8dcc6]" />
+                {im.selected && <span className="absolute top-1 right-1 size-5 rounded-full bg-gold text-bg text-xs font-bold grid place-items-center" aria-hidden>✓</span>}
+              </button>
             ))}
           </div>
-          {images.length > 0 && <p className="text-xs text-muted mt-2">Traitement photo (fond {all.find((p) => chosen.includes(p.id) && p.kind === "fond")?.label ?? "—"}) : branché à l&apos;étape suivante, avec le même rendu que tes photos CNB.</p>}
+          {images.length > 0 && (
+            <div className="flex flex-wrap items-center gap-3 mt-3">
+              <button onClick={run} disabled={!selected.length || !!progress} className={btnGold + " disabled:opacity-50"}>
+                {progress ? "Traitement en cours…" : `Traiter ${selected.length} photo${selected.length > 1 ? "s" : ""}`}
+              </button>
+              <span className="text-xs text-muted">Fond : {all.find((p) => chosen.includes(p.id) && p.kind === "fond")?.label ?? "aucun (détourage transparent)"} · retouches : {all.filter((p) => chosen.includes(p.id) && p.kind === "retouche").map((p) => p.label).join(", ") || "aucune"}</span>
+            </div>
+          )}
+          {progress && <p className="text-xs text-gold mt-2" role="status">{progress}</p>}
+          {results.length > 0 && (
+            <div className="mt-4 flex flex-col gap-2">
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-semibold">Résultat</span>
+                <button onClick={saveAll} className={btnLine}>Tout télécharger (.zip)</button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {results.map((r, i) => (
+                  <figure key={i} className="flex flex-col gap-1.5">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={r.url} alt={`Résultat ${r.name}`} className="w-full aspect-square object-contain rounded-lg bg-[repeating-conic-gradient(#ddd_0_25%,#fff_0_50%)] [background-size:16px_16px]" />
+                    <figcaption className="flex items-center gap-2 text-xs"><span className="flex-1 truncate text-ink-2">{r.name}</span><button onClick={() => save(r)} className="text-gold">Télécharger</button></figcaption>
+                  </figure>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
         <div className="flex-1 min-w-72 flex flex-col gap-2">
           <div className="text-sm font-semibold">Fiche produit pour le site</div>
