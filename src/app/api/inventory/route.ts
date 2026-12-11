@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getUser } from "@/lib/session";
 import { connected } from "@/lib/env";
-import { readInvoiceLines } from "@/lib/connectors/google";
+import { readInvoiceLines, readInvoiceTotals } from "@/lib/connectors/google";
 import { kvGet, kvSet, kvList } from "@/lib/store";
 
 export type InvProduct = { product: string; supplier: string; unit: string; unitPrice: number; priceDate: string; source: string };
@@ -28,8 +28,17 @@ export async function GET() {
   [...manual, ...fromInvoices].forEach((p) => map.set(`${p.supplier}|${p.product}`, p));
   const products = [...map.values()].sort((a, b) => a.supplier.localeCompare(b.supplier) || a.product.localeCompare(b.product));
   const suppliers = [...new Set(products.map((p) => p.supplier))];
+  // Fournisseurs présents dans l'échéancier mais sans prix ligne par ligne (ex. glaces) : on les propose quand même.
+  let otherSuppliers: string[] = [];
+  if (connected.sheet()) {
+    const since = new Date(Date.now() - 180 * 86400000).toISOString().slice(0, 10);
+    const totals = new Map<string, number>();
+    for (const t of await readInvoiceTotals().catch(() => [])) if (t.date >= since && t.supplier) totals.set(t.supplier, (totals.get(t.supplier) ?? 0) + t.amountTTC);
+    const known = new Set(suppliers.map((x) => x.toLowerCase()));
+    otherSuppliers = [...totals.entries()].filter(([n]) => !known.has(n.toLowerCase())).sort((a, b) => b[1] - a[1]).map(([n]) => n);
+  }
   const history = (await kvList<Inventory>("inventory:20")).map((h) => h.value).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10);
-  return NextResponse.json({ products, suppliers, history, warning });
+  return NextResponse.json({ products, suppliers, otherSuppliers, history, warning });
 }
 
 /** Enregistre un inventaire, ou ajoute un produit à la main. */
@@ -37,6 +46,17 @@ export async function POST(req: Request) {
   const user = await getUser();
   if (!user) return NextResponse.json({ error: "Non connecté" }, { status: 401 });
   const body = await req.json();
+  if (Array.isArray(body.addProducts)) {
+    // Produits lus sur une facture importée : ajoutés, ou prix mis à jour s'ils existent déjà.
+    const list = await kvGet<InvProduct[]>("inventory:products", []);
+    const map = new Map(list.map((p) => [`${p.supplier}|${p.product}`.toLowerCase(), p]));
+    for (const p of body.addProducts as InvProduct[]) {
+      if (!p.product || !p.supplier) continue;
+      map.set(`${p.supplier}|${p.product}`.toLowerCase(), { product: p.product, supplier: p.supplier, unit: p.unit ?? "", unitPrice: Number(p.unitPrice) || 0, priceDate: p.priceDate || new Date().toISOString().slice(0, 10), source: p.source || "facture importée" });
+    }
+    await kvSet("inventory:products", [...map.values()]);
+    return NextResponse.json({ ok: true });
+  }
   if (body.addProduct) {
     const list = await kvGet<InvProduct[]>("inventory:products", []);
     list.push({ ...body.addProduct, unitPrice: Number(body.addProduct.unitPrice) || 0, priceDate: new Date().toISOString().slice(0, 10), source: "ajout manuel" });
