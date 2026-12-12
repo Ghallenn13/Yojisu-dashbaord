@@ -64,25 +64,30 @@ function DataView({ block, data }: { block: Block; data: DataResult }) {
 
   if (data.kind === "kpi") {
     const delta = data.ref && data.ref.value ? Math.round(((data.value - data.ref.value) / data.ref.value) * 100) : null;
-    const pct = data.goal && data.goal.value ? Math.min(100, Math.round((data.value / data.goal.value) * 100)) : null;
+    // % de l'objectif, sans plafond (121 % si on le dépasse) ; la barre, elle, s'arrête au bout.
+    const pct = data.goal && data.goal.value ? Math.round((data.value / data.goal.value) * 100) : null;
+    const pace = data.pace !== undefined && pct !== null && pct < 100 ? Math.min(100, Math.round(data.pace * 100)) : null;
     const short = (n: number) => (n >= 100000 ? `${Math.round(n / 1000).toLocaleString("fr-FR")} k` : n.toLocaleString("fr-FR"));
+    const isMonth = data.projection !== undefined || data.goal?.label.includes("mois");
     return (
       <div className="flex flex-col gap-1 h-full justify-center">
         <div className="flex items-baseline gap-2 flex-wrap">
           <span className="font-serif text-4xl leading-none font-semibold text-gold">{fmt(data.value, data.unit)}</span>
           {delta !== null && (
             <span title={`${data.ref!.label} : ${fmt(data.ref!.value, data.unit)}`} className={`text-xs font-semibold rounded px-1.5 py-0.5 ${delta >= 0 ? "bg-[#1d3324] text-[var(--green)]" : "bg-[var(--red-bg)] text-[var(--red)]"}`}>
-              {delta >= 0 ? "▲" : "▼"} {delta >= 0 ? "+" : ""}{delta} %
+              {delta >= 0 ? "▲" : "▼"} {delta >= 0 ? "+" : ""}{delta} % <span className="font-normal opacity-80">vs N-1 {isMonth ? "à date" : data.ref!.label.includes("à ") ? "même heure" : ""}</span>
             </span>
           )}
         </div>
         {pct !== null ? (
-          <div className="flex items-center gap-2" title={[data.ref && `${data.ref.label} : ${fmt(data.ref.value, data.unit)}`, `${data.goal!.label} : ${fmt(data.goal!.value, data.unit)}`, data.projection !== undefined && `Projection fin de mois : ${fmt(data.projection, data.unit)}`].filter(Boolean).join("\n")}>
-            <div className="h-1.5 flex-1 rounded-full bg-line overflow-hidden" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Objectif">
-              <div className={`h-full rounded-full ${pct >= 100 ? "bg-[var(--green)]" : "bg-gold"}`} style={{ width: `${pct}%` }} />
+          <div className="flex flex-col gap-0.5" title={[data.ref && `${data.ref.label} : ${fmt(data.ref.value, data.unit)}`, `${data.goal!.label} : ${fmt(data.goal!.value, data.unit)}`, pace !== null && `Attendu à cette date pour suivre N-1 : ${pace} %`, data.projection !== undefined && `Projection fin de mois : ${fmt(data.projection, data.unit)}`].filter(Boolean).join("\n")}>
+            <div className="relative h-1.5 rounded-full bg-line" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`Objectif atteint à ${pct} %`}>
+              <div className={`h-full rounded-full ${pct >= 100 ? "bg-[var(--green)]" : "bg-gold"}`} style={{ width: `${Math.min(100, pct)}%` }} />
+              {pace !== null && <div className="absolute -top-1 h-3.5 w-0.5 bg-ink-2 rounded" style={{ left: `calc(${pace}% - 1px)` }} aria-hidden />}
             </div>
-            <span className="text-[11px] text-muted whitespace-nowrap">
-              {pct} % obj.{data.projection !== undefined ? ` · proj. ${short(data.projection)}${data.unit ? ` ${data.unit}` : ""}` : ""}
+            <span className={`text-[11px] whitespace-nowrap truncate ${pct >= 100 ? "text-[var(--green)] font-semibold" : "text-muted"}`}>
+              {pct >= 100 ? `Objectif dépassé · ${pct} %` : `${pct} % de l'objectif${pace !== null ? ` · attendu ${pace} %` : ""}`}
+              {data.projection !== undefined ? <span className="text-muted font-normal"> · proj. {short(data.projection)}{data.unit ? ` ${data.unit}` : ""}</span> : null}
             </span>
           </div>
         ) : data.ref ? (

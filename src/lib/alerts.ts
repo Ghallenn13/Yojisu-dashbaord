@@ -19,13 +19,14 @@ export async function priceAlerts(): Promise<string> {
   const lines = (await readInvoiceLines()).sort((a, b) => a.date.localeCompare(b.date));
   const last = new Map<string, number>();
   const hikes: Array<{ text: string; pct: number }> = [];
+  const eur = (n: number) => n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
   let maxDate = seen;
   for (const l of lines) {
     const k = `${l.supplier}|${l.product}`;
     const prev = last.get(k);
     if (l.date > seen && prev && l.unitPrice > prev) {
       const pct = ((l.unitPrice - prev) / prev) * 100;
-      if (pct >= minThreshold) hikes.push({ text: `${l.product} (${l.supplier}) +${Math.round(pct)} %`, pct });
+      if (pct >= minThreshold) hikes.push({ text: `${l.product} (${l.supplier}) : ${eur(prev)} → ${eur(l.unitPrice)} HT${l.unit ? `/${l.unit}` : ""} (+${Math.round(pct)} %)`, pct });
     }
     last.set(k, l.unitPrice);
     if (l.date > maxDate) maxDate = l.date;
@@ -37,7 +38,7 @@ export async function priceAlerts(): Promise<string> {
   for (const s of subs) {
     const mine = hikes.filter((h) => h.pct >= (s.threshold || 5));
     if (!mine.length) continue;
-    sent += await notify("prix", `${mine.length} hausse${mine.length > 1 ? "s" : ""} de prix`, mine.slice(0, 4).map((h) => h.text).join(" · ") + (mine.length > 4 ? ` · +${mine.length - 4} autres` : ""), "/achats", (x) => x.endpoint === s.endpoint);
+    sent += await notify("prix", `${mine.length} hausse${mine.length > 1 ? "s" : ""} de prix`, mine.slice(0, 3).map((h) => h.text).join("\n") + (mine.length > 3 ? `\n+${mine.length - 3} autres dans Achats` : ""), "/achats", (x) => x.endpoint === s.endpoint);
   }
   return `${hikes.length} hausses, ${sent} envois`;
 }

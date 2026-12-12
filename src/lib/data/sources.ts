@@ -15,6 +15,7 @@ export type DataResult =
       ref?: { label: string; value: number }; // même période l'an dernier (mêmes jours de la semaine)
       goal?: { label: string; value: number }; // objectif = l'an dernier sur la période complète
       projection?: number; // projection de fin de période
+      pace?: number; // part de l'objectif que l'an dernier avait atteinte à la même date / heure (0–1)
     }
   | { kind: "series"; points: Array<{ label: string; value: number; compare?: number }>; unit: string; legend?: [string, string] }
   | { kind: "table"; columns: string[]; rows: Array<{ cells: string[]; tone?: "muted" | "warn" }>; note?: string }
@@ -151,7 +152,9 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
             const goal = { label: "Objectif = mois N-1", value: val(full) };
             const running = to < endOfMonth;
             const projection = running && ref.value > 0 ? Math.round(base.value * (goal.value / ref.value)) : undefined;
-            return { ...base, ref, goal, projection };
+            // Où l'on devrait en être à cette date pour suivre l'an dernier (en % de l'objectif).
+            const pace = goal.value > 0 ? ref.value / goal.value : undefined;
+            return { ...base, ref, goal, projection, pace };
           }
           const goal = { label: "Objectif = même jour N-1", value: ref.value };
           if (today === realToday && field !== "avg") {
@@ -160,7 +163,7 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
             const h = Number(new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
             const arr = field === "covers" ? prev.hoursCovers : field === "orders" ? prev.hours : prev.hoursCa;
             const sameHour = Math.round((arr ?? []).slice(0, h + 1).reduce((a, b) => a + b, 0));
-            return { ...base, ref: { label: `N-1 à ${h}h`, value: sameHour }, goal };
+            return { ...base, ref: { label: `N-1 à ${h}h`, value: sameHour }, goal, pace: ref.value > 0 ? sameHour / ref.value : undefined };
           }
           return { ...base, ref, goal };
         } catch {
@@ -334,18 +337,23 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
       }
       const lines = await readInvoiceLines();
       if (key === "purchases.priceChanges") {
-        const last = new Map<string, { prev?: number; cur: number }>();
+        const last = new Map<string, { prev?: number; prevDate?: string; cur: number; date: string; unit: string }>();
         [...lines].sort((a, b) => a.date.localeCompare(b.date)).forEach((l) => {
           const k = `${l.product} · ${l.supplier}`;
           const p = last.get(k);
-          last.set(k, { prev: p?.cur, cur: l.unitPrice });
+          last.set(k, { prev: p?.cur, prevDate: p?.date, cur: l.unitPrice, date: l.date, unit: l.unit });
         });
+        const eur = (n: number) => n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
         const items = [...last.entries()]
           .filter(([, v]) => v.prev && v.prev !== v.cur)
-          .map(([label, v]) => { const pct = ((v.cur - (v.prev as number)) / (v.prev as number)) * 100; return { label, pct }; })
+          .map(([label, v]) => ({ label, v, pct: ((v.cur - (v.prev as number)) / (v.prev as number)) * 100 }))
           .filter((x) => Math.abs(x.pct) >= 5)
           .sort((a, b) => b.pct - a.pct)
-          .map((x) => ({ label: x.label, value: `${x.pct > 0 ? "+" : ""}${x.pct.toFixed(1)} %`, tone: (x.pct > 0 ? "bad" : "good") as "bad" | "good" }));
+          .map(({ label, v, pct }) => ({
+            label: `${label}${v.unit ? ` (${v.unit})` : ""} · ${frShort(v.prevDate!)} → ${frShort(v.date)}`,
+            value: `${eur(v.prev!)} → ${eur(v.cur)} HT (${pct > 0 ? "+" : ""}${pct.toFixed(1)} %)`,
+            tone: (pct > 0 ? "bad" : "good") as "bad" | "good",
+          }));
         return items.length ? { kind: "list", items } : { kind: "empty", reason: "Aucune variation de plus de 5 %" };
       }
     }
