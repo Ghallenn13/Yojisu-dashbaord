@@ -13,7 +13,8 @@ export async function GET(req: Request) {
   const page = new URL(req.url).searchParams.get("page") ?? "accueil";
   const mod = getModule(page);
   if (!mod) return NextResponse.json({ error: "Page inconnue" }, { status: 404 });
-  const saved = await kvGet<Block[] | null>(`layout:${user.id}:${page}`, null);
+  let saved = await kvGet<Block[] | null>(`layout:${user.id}:${page}`, null);
+  if (saved) saved = await migrate(user.id, page, saved, mod.defaultBlocks);
   return NextResponse.json({ blocks: saved ?? mod.defaultBlocks });
 }
 
@@ -45,4 +46,39 @@ export async function POST(req: Request) {
   await kvSet(`layout:${user.id}:${page}`, prev);
   await kvSet(histKey, rest);
   return NextResponse.json({ blocks: prev });
+}
+
+/** Mise à jour unique des pages déjà personnalisées (refonte comparaison N-1 / prévisions, déc. 2026).
+ *  L'ancienne version reste dans l'historique : « Annuler » la remet. */
+const MIGRATION = "v2-n1-prevision";
+async function migrate(userId: string, page: string, blocks: Block[], defaults: Block[]): Promise<Block[]> {
+  if (page !== "accueil" && page !== "ventes") return blocks;
+  const flag = `migrated:${MIGRATION}:${userId}:${page}`;
+  if (await kvGet<boolean>(flag, false)) return blocks;
+  let next: Block[];
+  if (page === "ventes") {
+    // Les blocs ajoutés à la main (hors défauts d'origine) sont gardés, placés en bas.
+    const ORIGINAL = new Set(["k1", "k2", "k3", "c1", "l1", "c2", "l2", "x1"]);
+    const extra = blocks.filter((b) => !ORIGINAL.has(b.id));
+    const bottom = Math.max(...defaults.map((b) => b.layout.y + b.layout.h));
+    next = [...defaults, ...extra.map((b, i) => ({ ...b, layout: { ...b.layout, x: (i % 2) * 6, y: bottom + Math.floor(i / 2) * 5 } }))];
+  } else {
+    next = blocks.map((b) => (b.source === "weather.forecast" ? { ...b, title: "Prévision de fréquentation", source: "forecast.week" } : b));
+    if (!next.some((b) => b.source === "sales.month.ca")) {
+      const free = findSpot(next, 3, 2);
+      next.push({ id: "k5", type: "kpi", title: "CA du mois", source: "sales.month.ca", layout: { x: free.x, y: free.y, w: 3, h: 2 } });
+    }
+  }
+  const histKey = `history:${userId}:${page}`;
+  await kvSet(histKey, [blocks, ...(await kvGet<Block[][]>(histKey, []))].slice(0, 30));
+  await kvSet(`layout:${userId}:${page}`, next);
+  await kvSet(flag, true);
+  return next;
+}
+
+/** Première place libre (grille de 12 colonnes) pour un bloc w × h. */
+function findSpot(blocks: Block[], w: number, h: number): { x: number; y: number } {
+  const taken = (x: number, y: number) => blocks.some((b) => x < b.layout.x + b.layout.w && x + w > b.layout.x && y < b.layout.y + b.layout.h && y + h > b.layout.y);
+  for (let y = 0; y < 200; y++) for (let x = 0; x + w <= 12; x++) if (!taken(x, y)) return { x, y };
+  return { x: 0, y: 200 };
 }

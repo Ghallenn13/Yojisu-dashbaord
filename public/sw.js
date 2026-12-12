@@ -1,5 +1,5 @@
 // Service worker minimal : rend l'app installable et garde la coquille hors ligne.
-const CACHE = "yojisu-hub-v1";
+const CACHE = "yojisu-hub-v2";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/manifest.webmanifest", "/icon-192.png"])));
@@ -28,8 +28,20 @@ self.addEventListener("fetch", (e) => {
   );
 });
 
-// Notifications push (alertes) — envoyées plus tard par le serveur.
+// Notifications push (alertes envoyées par la tâche du matin).
 self.addEventListener("push", (e) => {
-  const data = e.data ? e.data.json() : { title: "Yojis'u", body: "" };
-  e.waitUntil(self.registration.showNotification(data.title, { body: data.body, icon: "/icon-192.png" }));
+  let data = { title: "Yojis'u", body: "", url: "/" };
+  try { data = { ...data, ...(e.data ? e.data.json() : {}) }; } catch { if (e.data) data.body = e.data.text(); }
+  e.waitUntil(self.registration.showNotification(data.title, { body: data.body, icon: "/icon-192.png", badge: "/icon-192.png", tag: data.tag, data: { url: data.url } }));
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || "/", self.location.origin).href;
+  e.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      for (const c of list) if (c.url.startsWith(self.location.origin) && "focus" in c) { c.navigate(url); return c.focus(); }
+      return self.clients.openWindow(url);
+    })
+  );
 });

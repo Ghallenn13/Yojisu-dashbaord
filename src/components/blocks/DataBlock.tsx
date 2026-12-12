@@ -63,8 +63,32 @@ function DataView({ block, data }: { block: Block; data: DataResult }) {
   if (data.kind === "empty") return <Empty reason={data.reason} />;
 
   if (data.kind === "kpi") {
+    const delta = data.ref && data.ref.value ? Math.round(((data.value - data.ref.value) / data.ref.value) * 100) : null;
+    const pct = data.goal && data.goal.value ? Math.min(100, Math.round((data.value / data.goal.value) * 100)) : null;
+    const short = (n: number) => (n >= 100000 ? `${Math.round(n / 1000).toLocaleString("fr-FR")} k` : n.toLocaleString("fr-FR"));
     return (
-      <div className="font-serif text-4xl font-semibold text-gold">{fmt(data.value, data.unit)}</div>
+      <div className="flex flex-col gap-1 h-full justify-center">
+        <div className="flex items-baseline gap-2 flex-wrap">
+          <span className="font-serif text-4xl leading-none font-semibold text-gold">{fmt(data.value, data.unit)}</span>
+          {delta !== null && (
+            <span title={`${data.ref!.label} : ${fmt(data.ref!.value, data.unit)}`} className={`text-xs font-semibold rounded px-1.5 py-0.5 ${delta >= 0 ? "bg-[#1d3324] text-[var(--green)]" : "bg-[var(--red-bg)] text-[var(--red)]"}`}>
+              {delta >= 0 ? "▲" : "▼"} {delta >= 0 ? "+" : ""}{delta} %
+            </span>
+          )}
+        </div>
+        {pct !== null ? (
+          <div className="flex items-center gap-2" title={[data.ref && `${data.ref.label} : ${fmt(data.ref.value, data.unit)}`, `${data.goal!.label} : ${fmt(data.goal!.value, data.unit)}`, data.projection !== undefined && `Projection fin de mois : ${fmt(data.projection, data.unit)}`].filter(Boolean).join("\n")}>
+            <div className="h-1.5 flex-1 rounded-full bg-line overflow-hidden" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Objectif">
+              <div className={`h-full rounded-full ${pct >= 100 ? "bg-[var(--green)]" : "bg-gold"}`} style={{ width: `${pct}%` }} />
+            </div>
+            <span className="text-[11px] text-muted whitespace-nowrap">
+              {pct} % obj.{data.projection !== undefined ? ` · proj. ${short(data.projection)}${data.unit ? ` ${data.unit}` : ""}` : ""}
+            </span>
+          </div>
+        ) : data.ref ? (
+          <div className="text-[11px] text-muted truncate">{data.ref.label} : {fmt(data.ref.value, data.unit)}</div>
+        ) : null}
+      </div>
     );
   }
 
@@ -82,12 +106,65 @@ function DataView({ block, data }: { block: Block; data: DataResult }) {
     );
   }
 
+  if (data.kind === "table") {
+    return (
+      <div className="flex flex-col gap-2 h-full">
+        <div className="overflow-auto flex-1">
+          <table className="w-full text-sm">
+            <thead><tr>{data.columns.map((c, i) => <th key={i} scope="col" className={`text-[11px] font-normal text-muted pb-1.5 ${i ? "text-right" : "text-left"}`}>{c}</th>)}</tr></thead>
+            <tbody>
+              {data.rows.map((r, i) => (
+                <tr key={i} className={`border-t border-line ${r.tone === "muted" ? "text-muted" : ""}`}>
+                  {r.cells.map((c, j) => <td key={j} className={`py-1.5 ${j ? "text-right whitespace-nowrap pl-2" : "text-ink-2"} ${r.tone === "warn" && j === 0 ? "text-[#E6C77E]" : ""}`}>{c}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {data.note && <p className="text-[11px] text-muted leading-snug">{data.note}</p>}
+      </div>
+    );
+  }
+
+  if (data.kind === "heatmap") {
+    const max = Math.max(1, ...data.values.flat());
+    return (
+      <div className="overflow-auto h-full">
+        <table className="w-full text-[11px] border-separate border-spacing-0.5" aria-label={`Affluence moyenne (${data.unit})`}>
+          <thead><tr><th />{data.cols.map((c) => <th key={c} scope="col" className="font-normal text-muted px-0.5">{c}</th>)}</tr></thead>
+          <tbody>
+            {data.rows.map((r, i) => (
+              <tr key={r}>
+                <th scope="row" className="font-normal text-muted text-left pr-1">{r}</th>
+                {data.values[i].map((v, j) => (
+                  <td key={j} title={`${r} ${data.cols[j]} : ${v} ${data.unit} en moyenne`} className="text-center rounded h-7 min-w-7" style={{ background: v ? `rgba(210,174,92,${0.08 + 0.85 * (v / max)})` : "#1a1915", color: v / max > 0.55 ? "#12110e" : "#d8d2c2" }}>
+                    {v || ""}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
   const points = data.points;
+  const two = points.some((p) => p.compare !== undefined);
+  const [l1, l2] = data.legend ?? ["", ""];
   const kind = block.chart ?? "bars";
   const axis = { stroke: "#5A5446", fontSize: 11, tickLine: false };
   const tip = { contentStyle: { background: "#1E1C17", border: "1px solid #3A372F", borderRadius: 8, color: "#EDE6D6" }, formatter: (v: unknown) => fmt(Number(v ?? 0), data.unit) };
 
   return (
+    <div className="flex flex-col h-full">
+    {two && l1 && (
+      <div className="flex gap-3 text-[11px] text-muted mb-1">
+        <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-gold" />{l1}</span>
+        <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-[#8C8574]" />{l2}</span>
+      </div>
+    )}
+    <div className="flex-1 min-h-0">
     <ResponsiveContainer width="100%" height="100%" minHeight={120}>
       {kind === "donut" ? (
         <PieChart>
@@ -101,24 +178,29 @@ function DataView({ block, data }: { block: Block; data: DataResult }) {
           <CartesianGrid stroke="#2C2A24" vertical={false} />
           <XAxis dataKey="label" {...axis} /><YAxis {...axis} width={40} />
           <Tooltip {...tip} />
-          <Line dataKey="value" stroke={GOLD} strokeWidth={2.5} dot={false} />
+          <Line dataKey="value" name={l1} stroke={GOLD} strokeWidth={2.5} dot={false} />
+          {two && <Line dataKey="compare" name={l2} stroke="#8C8574" strokeWidth={1.5} strokeDasharray="4 3" dot={false} />}
         </LineChart>
       ) : kind === "area" ? (
         <AreaChart data={points}>
           <CartesianGrid stroke="#2C2A24" vertical={false} />
           <XAxis dataKey="label" {...axis} /><YAxis {...axis} width={40} />
           <Tooltip {...tip} />
-          <Area dataKey="value" stroke={GOLD} fill={GOLD} fillOpacity={0.25} strokeWidth={2.5} />
+          <Area dataKey="value" name={l1} stroke={GOLD} fill={GOLD} fillOpacity={0.25} strokeWidth={2.5} />
+          {two && <Area dataKey="compare" name={l2} stroke="#8C8574" fill="#8C8574" fillOpacity={0.1} strokeWidth={1.5} strokeDasharray="4 3" />}
         </AreaChart>
       ) : (
         <BarChart data={points}>
           <CartesianGrid stroke="#2C2A24" vertical={false} />
           <XAxis dataKey="label" {...axis} /><YAxis {...axis} width={40} />
           <Tooltip {...tip} cursor={{ fill: "#2C2A24" }} />
-          <Bar dataKey="value" fill={GOLD} radius={[4, 4, 0, 0]} />
+          <Bar dataKey="value" name={l1} fill={GOLD} radius={[4, 4, 0, 0]} />
+          {two && <Bar dataKey="compare" name={l2} fill="#5A5446" radius={[4, 4, 0, 0]} />}
         </BarChart>
       )}
     </ResponsiveContainer>
+    </div>
+    </div>
   );
 }
 

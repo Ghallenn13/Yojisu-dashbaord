@@ -7,10 +7,18 @@ import { getForecast } from "../connectors/weather";
 import { readInvoiceLines, readInvoiceTotals } from "../connectors/google";
 import { kvGet } from "../store";
 import { frShort, categoryOf } from "../notes";
+import { forecastWeek, forecastAccuracy, serviceOf } from "../forecast";
 
 export type DataResult =
-  | { kind: "kpi"; value: number; unit: string; hint?: string }
-  | { kind: "series"; points: Array<{ label: string; value: number; compare?: number }>; unit: string }
+  | {
+      kind: "kpi"; value: number; unit: string; hint?: string;
+      ref?: { label: string; value: number }; // même période l'an dernier (mêmes jours de la semaine)
+      goal?: { label: string; value: number }; // objectif = l'an dernier sur la période complète
+      projection?: number; // projection de fin de période
+    }
+  | { kind: "series"; points: Array<{ label: string; value: number; compare?: number }>; unit: string; legend?: [string, string] }
+  | { kind: "table"; columns: string[]; rows: Array<{ cells: string[]; tone?: "muted" | "warn" }>; note?: string }
+  | { kind: "heatmap"; rows: string[]; cols: string[]; values: number[][]; unit: string }
   | { kind: "list"; items: Array<{ label: string; value?: string; tone?: "bad" | "warn" | "good" }> }
   | { kind: "empty"; reason: string };
 
@@ -115,16 +123,49 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
         return items.length ? { kind: "list", items } : { kind: "empty", reason: "Aucune commande aujourd'hui" };
       }
       if (key.startsWith("sales.today.") || key.startsWith("sales.month.")) {
-        const parts = key.split(".");
-        const d = parts[1] === "today" ? (await getDays(today, today))[0].s : sumDays(await getDays(...monthSpan(today, realToday)));
         // sales.today.ca  ou  sales.today.surplace.ca / sales.today.emporter.orders / sales.month.livraison.ca …
-        if (parts.length === 4) {
-          const modes = MODE_KEYS[parts[2]];
-          if (!modes) return { kind: "empty", reason: `Mode inconnu : ${parts[2]}` };
+        const parts = key.split(".");
+        const field = parts.length === 4 ? parts[3] : parts[2];
+        const modes = parts.length === 4 ? MODE_KEYS[parts[2]] : null;
+        if (parts.length === 4 && !modes) return { kind: "empty", reason: `Mode inconnu : ${parts[2]}` };
+        const pick = (d: DaySummary): DaySummary => {
+          if (!modes) return d;
           const [orders, ca, covers] = modes.reduce((acc, m) => { const v = d.modes?.[m] ?? [0, 0, 0]; return [acc[0] + v[0], acc[1] + v[1], acc[2] + v[2]]; }, [0, 0, 0]);
-          return kpi({ ...d, orders, ca, covers }, parts[3]);
+          return { ...d, orders, ca, covers };
+        };
+        const val = (d: DaySummary) => { const r = kpi(pick(d), field); return r.kind === "kpi" ? r.value : 0; };
+        const isMonth = parts[1] === "month";
+        const [from, to] = isMonth ? monthSpan(today, realToday) : [today, today];
+        const cur = pick(sumDays(await getDays(from, to)));
+        const base = kpi(cur, field);
+        if (base.kind !== "kpi") return base;
+        // Objectif = l'an dernier, mêmes jours de la semaine (364 jours plus tôt).
+        try {
+          const ly = (x: string) => shift(x, -364);
+          const prev = sumDays(await getDays(ly(from), ly(to)));
+          const ref = { label: isMonth ? `N-1 au ${frShort(ly(to))}` : `N-1 (${dayLabel(ly(today))} ${frShort(ly(today))})`, value: val(prev) };
+          if (field === "avg") return { ...base, ref };
+          if (isMonth) {
+            const endOfMonth = monthSpan(today, "9999-12-31")[1];
+            const full = sumDays(await getDays(ly(from), ly(endOfMonth)));
+            const goal = { label: "Objectif = mois N-1", value: val(full) };
+            const running = to < endOfMonth;
+            const projection = running && ref.value > 0 ? Math.round(base.value * (goal.value / ref.value)) : undefined;
+            return { ...base, ref, goal, projection };
+          }
+          const goal = { label: "Objectif = même jour N-1", value: ref.value };
+          if (today === realToday && field !== "avg") {
+            // Journée en cours : on compare à l'an dernier à la même heure, l'objectif reste la journée entière.
+            if (modes) return { ...base, goal };
+            const h = Number(new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+            const arr = field === "covers" ? prev.hoursCovers : field === "orders" ? prev.hours : prev.hoursCa;
+            const sameHour = Math.round((arr ?? []).slice(0, h + 1).reduce((a, b) => a + b, 0));
+            return { ...base, ref: { label: `N-1 à ${h}h`, value: sameHour }, goal };
+          }
+          return { ...base, ref, goal };
+        } catch {
+          return base;
         }
-        return kpi(d, parts[2]);
       }
       if (key === "sales.modes.today" || key === "sales.modes.month") {
         const d = key.endsWith("today") ? (await getDays(today, today))[0].s : sumDays(await getDays(...monthSpan(today, realToday)));
@@ -135,7 +176,37 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
       if (key === "sales.daily7" || key === "sales.daily30") {
         const n = key === "sales.daily7" ? 7 : 30;
         const days = await getDays(shift(today, -(n - 1)), today);
-        return { kind: "series", unit: "€", points: days.map(({ day, s: d }) => ({ label: dayLabel(day), value: Math.round(d.ca) })) };
+        // Même jours de la semaine l'an dernier, en comparaison.
+        const prev = await getDays(shift(today, -(n - 1) - 364), shift(today, -364)).catch(() => []);
+        return { kind: "series", unit: "€", legend: ["Cette année", "An dernier"], points: days.map(({ day, s: d }, i) => ({ label: dayLabel(day), value: Math.round(d.ca), compare: prev[i] ? Math.round(prev[i].s.ca) : undefined })) };
+      }
+      // Grille d'affluence : moyenne par jour de la semaine et par heure, sur les jours ouverts.
+      if (key === "sales.heatmap") {
+        const weeks = Number(new URLSearchParams(query ?? "").get("weeks")) || 8;
+        const m = new URLSearchParams(query ?? "").get("m") ?? "covers";
+        const days = (await getDays(shift(today, -7 * weeks), shift(today, -1))).filter(({ s: d }) => d.orders > 0);
+        const hours = Array.from({ length: 13 }, (_, i) => i + 11);
+        const order = [2, 3, 4, 5, 6, 0, 1];
+        const names = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
+        const rows: string[] = [], values: number[][] = [];
+        for (const wd of order) {
+          const ds = days.filter(({ day }) => new Date(day + "T12:00:00Z").getUTCDay() === wd);
+          if (!ds.length) continue;
+          rows.push(names[wd]);
+          values.push(hours.map((h) => Math.round(ds.reduce((a, { s: d }) => a + ((m === "ca" ? d.hoursCa : m === "orders" ? d.hours : d.hoursCovers)?.[h] ?? 0), 0) / ds.length)));
+        }
+        return rows.length ? { kind: "heatmap", rows, cols: hours.map((h) => `${h}h`), values, unit: m === "ca" ? "€" : m === "orders" ? "commandes" : "couverts" } : { kind: "empty", reason: "Pas encore assez d'historique" };
+      }
+      // Sur place / à emporter, semaine par semaine (CA).
+      if (key === "sales.modes.weekly") {
+        const weeks = Number(new URLSearchParams(query ?? "").get("weeks")) || 12;
+        const points = [];
+        for (let w = weeks - 1; w >= 0; w--) {
+          const to = shift(today, -7 * w), from = shift(to, -6);
+          const s = sumDays(await getDays(from, to));
+          points.push({ label: frShort(from).slice(0, 5), value: Math.round(s.modes?.eat_in?.[1] ?? 0), compare: Math.round((s.modes?.takeaway?.[1] ?? 0) + (s.modes?.delivery?.[1] ?? 0)) });
+        }
+        return { kind: "series", unit: "€", legend: ["Sur place", "À emporter"], points };
       }
       if (key === "sales.hourly") {
         // Aujourd'hui s'il y a déjà des commandes, sinon la dernière journée travaillée.
@@ -219,6 +290,35 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
         return points.length ? { kind: "series", unit: "€", points } : { kind: "empty", reason: `Aucune vente (${span})` };
       }
     }
+    if (key === "forecast.week" || key === "forecast.tomorrow") {
+      const days = await forecastWeek(undefined, key === "forecast.week" ? 7 : 1);
+      const icon = (l?: string) => (!l ? "" : /pluie|averse|orage|bruine/.test(l) ? "☂ " : /soleil|peu nuageux/.test(l) ? "☀ " : "☁ ");
+      return {
+        kind: "table",
+        columns: ["Jour", "Midi", "Soir", "CA attendu"],
+        rows: days.map((d) => ({
+          tone: d.closed ? "muted" : d.notes.length ? "warn" : undefined,
+          cells: d.closed
+            ? [`${icon(d.weather?.label)}${dayLabel(d.date)}`, "fermé", "fermé", "—"]
+            : [`${icon(d.weather?.label)}${dayLabel(d.date)}${d.weather ? ` · ${d.weather.tmax}°` : ""}${d.notes.length ? ` · ${d.notes.join(", ")}` : ""}`,
+               d.midi.covers ? `${d.midi.covers} (${d.midi.low}–${d.midi.high})` : "—",
+               d.soir.covers ? `${d.soir.covers} (${d.soir.low}–${d.soir.high})` : "—",
+               `${Math.round((d.midi.ca + d.soir.ca) / 10) * 10} €`],
+        })),
+        note: "Couverts attendus (fourchette). Calcul : 6 dernières semaines, mêmes jours des 2 années passées, vacances zone B, fériés et météo.",
+      };
+    }
+    if (key === "forecast.accuracy") {
+      const rows = await forecastAccuracy(14);
+      if (!rows.length) return { kind: "empty", reason: "Les prévisions sont enregistrées à partir d'aujourd'hui : la comparaison apparaîtra dès demain." };
+      const err = rows.filter((r) => r.actual > 0).map((r) => Math.abs(r.predicted - r.actual) / r.actual);
+      const mape = err.length ? Math.round((err.reduce((a, b) => a + b, 0) / err.length) * 100) : null;
+      return {
+        kind: "table", columns: ["Jour", "Prévu", "Réel", "Écart"],
+        rows: rows.map((r) => ({ cells: [dayLabel(r.date), String(r.predicted), String(r.actual), r.actual ? `${r.predicted >= r.actual ? "+" : ""}${Math.round(((r.predicted - r.actual) / r.actual) * 100)} %` : "—"] })),
+        note: mape !== null ? `Écart moyen : ${mape} % (couverts de la journée)` : undefined,
+      };
+    }
     if (key === "weather.forecast") {
       const days = await getForecast(7);
       return { kind: "list", items: days.map((d) => ({ label: new Date(d.date).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric" }), value: `${d.label} · ${d.tmax}° · pluie ${d.rain}%`, tone: d.rain >= 60 ? "warn" : undefined })) };
@@ -285,6 +385,12 @@ sales.categories : CA par catégorie (plats, boissons, desserts…) (series, id�
 sales.items?from=AAAA-MM-JJ&to=AAAA-MM-JJ&q=whisky|saké&mode=emporter&cat=boutique&by=ca&n=20 : ventes par article sur n'importe quelle période (années passées comprises), quantités ET CA, avec total ; q = mots du nom (séparés par |) ou catégories Zelty préfixées par # (ex. q=#Vaisselle|#Ustensiles) ; mode = surplace | emporter | livraison ; days=30 à la place de from (list)
 sales.compare?groups=Whisky:whisky;Saké:sake;Vaisselle:vaisselle,ustensile,#Ustensiles&days=30&mode=emporter&vs=lastyear : compare des groupes d'articles (quantités et CA) avec la même période l'an dernier (vs=lastyear, mêmes jours de la semaine) ou la période précédente (vs=previous) ; from/to possibles (list)
 sales.tags : noms des catégories Zelty du catalogue, à utiliser avec # (list)
+forecast.week : prévision de fréquentation des 7 prochains jours, couverts midi / soir avec fourchette et CA attendu (table)
+forecast.tomorrow : prévision de demain (table)
+forecast.accuracy : prévu (la veille) contre réel sur 14 jours (table)
+sales.heatmap?weeks=8&m=covers : affluence moyenne jours × heures (m = covers, orders ou ca) (heatmap)
+sales.modes.weekly?weeks=12 : CA sur place et à emporter semaine par semaine (series à 2 courbes)
+→ sales.daily7 et sales.daily30 comparent aussi à l'an dernier (2e courbe) ; les chiffres du jour et du mois (sales.today.*, sales.month.*) donnent l'an dernier, l'objectif (= l'an dernier) et, pour le mois, la projection de fin de mois
 → Pour sales.top*, sales.top30 et sales.categories, la période se fixe avec period = 1 (jour), 7 (semaine) ou 30 (mois) ; « top boissons de la semaine » = period 7, sans sélecteur. Ajoute period_picker = true seulement si l'utilisateur demande un sélecteur.
 sales.query?from=AAAA-MM-JJ&to=AAAA-MM-JJ&group=day|month&item=mot : ventes libres ; avec item = quantités vendues des articles contenant ce mot (series)
 weather.forecast : météo 7 jours (list)

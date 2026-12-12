@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { btnGold, getJson } from "../ui";
+import NotificationsPanel from "./NotificationsPanel";
 
 type Status = { me: { id: string; role: string }; users: Array<{ id: string; role: string }>; connections: Record<string, boolean>; model: string };
 type BIPEvent = Event & { prompt: () => Promise<void> };
@@ -39,6 +40,7 @@ export default function SettingsTool() {
         <p className="text-xs text-ink-2">Windows, Mac, Android : bouton ci-dessous (Chrome ou Edge). iPhone : Safari › Partager › « Sur l&apos;écran d&apos;accueil ».</p>
         <button className={btnGold} disabled={!install} onClick={() => install?.prompt()}>{install ? "Installer sur cet appareil" : "Déjà installée ou navigateur non compatible"}</button>
       </section>
+      <NotificationsPanel />
     </div>
   );
 }

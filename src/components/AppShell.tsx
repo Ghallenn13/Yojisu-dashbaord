@@ -9,8 +9,7 @@ import AddBlockPanel from "./AddBlockPanel";
 
 const GROUPS: Array<{ id: string; label: string }> = [
   { id: "pilotage", label: "Pilotage" },
-  { id: "creation", label: "Création" },
-  { id: "boutique", label: "Boutique" },
+  { id: "outils", label: "Outils" },
   { id: "systeme", label: "" },
 ];
 
