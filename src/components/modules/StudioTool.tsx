@@ -112,10 +112,10 @@ export default function StudioTool() {
       "Cadrage carré 1:1, objet centré avec de la marge autour, lumière douce de studio, rendu photo réaliste, aucun texte ni logo ajouté.",
     ].join("\n");
   };
-  async function openGemini() {
-    try { await navigator.clipboard.writeText(geminiPrompt()); } catch { /* le texte reste visible ci-dessous */ }
-    window.open("https://gemini.google.com/app", "_blank", "noopener");
-    setMsg("Consigne copiée. Dans Gemini : colle-la (Ctrl+V ou appui long › Coller), ajoute ta photo et envoie. Télécharge le résultat, puis remets-le ici avec « Depuis l'ordi ou le téléphone ».");
+  // Gemini dans Chrome (panneau latéral, compte admin) : on copie la consigne, Raphaël la colle dans le panneau.
+  async function copyGemini() {
+    try { await navigator.clipboard.writeText(geminiPrompt()); setMsg("Consigne copiée. Ouvre Gemini avec le bouton Gemini en haut à droite de Chrome, colle la consigne (Ctrl+V), glisse ta photo et envoie. Télécharge le résultat puis remets-le ici avec « Depuis l'ordi ou le téléphone »."); }
+    catch { setMsg("Copie impossible : sélectionne la consigne ci-dessous et copie-la à la main."); }
   }
   async function downloadOriginals() {
     const JSZip = (await import("jszip")).default;
@@ -184,7 +184,7 @@ export default function StudioTool() {
               <button onClick={run} disabled={!selected.length || !!progress} className={btnGold + " disabled:opacity-50"}>
                 {progress ? "Traitement en cours…" : `Traiter ${selected.length} photo${selected.length > 1 ? "s" : ""}`}
               </button>
-              <button onClick={openGemini} disabled={!selected.length} className={btnLine} title={geminiPrompt()}>Retoucher dans Gemini</button>
+              <button onClick={copyGemini} disabled={!selected.length} className={btnLine} title={geminiPrompt()}>Copier la consigne pour Gemini</button>
               {selected.some((im) => !im.src.startsWith("blob:") && !im.src.startsWith("data:")) && <button onClick={downloadOriginals} className="text-xs text-gold underline underline-offset-2">Télécharger les originaux</button>}
               <span className="text-xs text-muted">Fond : {all.find((p) => chosen.includes(p.id) && p.kind === "fond")?.label ?? "aucun (détourage transparent)"} · retouches : {all.filter((p) => chosen.includes(p.id) && p.kind === "retouche").map((p) => p.label).join(", ") || "aucune"}</span>
             </div>
