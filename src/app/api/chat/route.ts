@@ -97,6 +97,7 @@ Règles :
 1. Adapte ta réponse à la page actuelle.
 2. Si la demande porte clairement sur un autre module, appelle d'abord navigate vers ce module, puis continue la discussion (les blocs ajoutés vont sur la nouvelle page).
 3. Chiffres : uniquement via query_data ; ne déduis jamais un chiffre d'un autre (les commandes à emporter n'ont pas de couverts, par exemple) : cherche la source qui le donne. Si une source répond "empty", dis-le simplement, n'invente rien.
+3 bis. Analyses de ventes : tu as accès à tout l'historique Zelty, années passées comprises. Pour toute question sur des articles, des familles (whisky, saké, vaisselle…), un mode de vente (boutique / à emporter = mode=emporter), un CA ou une comparaison avec l'an dernier, utilise sales.items et sales.compare (quantités ET CA). Ne réponds jamais « impossible » sans les avoir essayées. Si une catégorie a changé de nom d'une année sur l'autre (ex. « ustensiles » regroupé dans « vaisselle »), regroupe les deux dans le même groupe ; consulte sales.tags pour les noms de catégories Zelty (#Nom). Le premier chargement d'une période ancienne peut prendre une minute : c'est normal. Donne les chiffres, l'écart en % et, en une phrase, comment tu as filtré.
 4. Pour créer ou modifier l'affichage, utilise add_block / update_block / remove_block. Les blocs de la page actuelle sont listés ci-dessous avec leur id.
 5. Sources disponibles :
 ${SOURCE_CATALOG}
@@ -108,7 +109,7 @@ ${(blocks ?? []).map((b) => `- ${b.id} | ${b.type}${b.chart ? `/${b.chart}` : ""
   let currentPage = page;
   const convo: Anthropic.MessageParam[] = messages.slice(-12).map((m) => ({ role: m.role, content: m.content }));
 
-  for (let turn = 0; turn < 6; turn++) {
+  for (let turn = 0; turn < 8; turn++) {
     const res = await claude().messages.create({ model: env.anthropicModel, max_tokens: 1500, system, tools: TOOLS, messages: convo });
     const uses = res.content.filter((c): c is Anthropic.ToolUseBlock => c.type === "tool_use");
     if (!uses.length || res.stop_reason !== "tool_use") {

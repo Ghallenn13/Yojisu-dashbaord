@@ -2,7 +2,7 @@
 // Une source renvoie toujours l'un des formats ci-dessous ; si un service
 // n'est pas encore connecté, elle renvoie "empty" avec la raison (jamais de faux chiffres).
 import { connected } from "../env";
-import { getDays, sumDays, parisToday, forgetToday, getCategories, categoryOfItem, CATEGORY_LABEL, type Category, type DaySummary } from "../connectors/zelty";
+import { getDays, sumDays, parisToday, forgetToday, getCategories, getCatalog, categoryOfItem, normalize, CATEGORY_LABEL, type Category, type DaySummary } from "../connectors/zelty";
 import { getForecast } from "../connectors/weather";
 import { readInvoiceLines, readInvoiceTotals } from "../connectors/google";
 import { kvGet } from "../store";
@@ -31,6 +31,36 @@ function monthSpan(day: string, realToday: string): [string, string] {
   const end = `${day.slice(0, 8)}${String(last).padStart(2, "0")}`;
   return [`${day.slice(0, 8)}01`, end < realToday ? end : realToday];
 }
+
+
+// ---------- analyse libre des ventes par article (chat) ----------
+const MODE_CODES: Record<string, string[]> = { surplace: ["eat_in"], emporter: ["takeaway"], livraison: ["delivery"] };
+const eur0 = (v: number) => `${Math.round(v).toLocaleString("fr-FR")} €`;
+const pct = (a: number, b: number) => (b ? `${a >= b ? "+" : ""}${Math.round(((a - b) / b) * 100)} %` : a ? "nouveau" : "—");
+
+type ItemRow = [string, number, number]; // nom, quantité, CA
+
+/** Articles d'une période, filtrés : mode de vente, mots-clés, catégories Zelty (#Nom), grande catégorie. */
+async function itemRows(from: string, to: string, f: { mode?: string; terms?: string[]; cat?: string }): Promise<ItemRow[]> {
+  const total = sumDays(await getDays(from, to));
+  const modes = f.mode ? MODE_CODES[f.mode] : null;
+  const source: Record<string, [number, number]> = {};
+  if (modes) { for (const m of modes) for (const [k, [q, t]] of Object.entries(total.itemsByMode?.[m] ?? {})) { const c = source[k] ?? [0, 0]; source[k] = [c[0] + q, c[1] + t]; } }
+  else Object.assign(source, total.items);
+  const terms = (f.terms ?? []).map((t) => t.trim()).filter(Boolean);
+  const catalog = terms.some((t) => t.startsWith("#")) || f.cat ? await getCatalog() : null;
+  return Object.entries(source)
+    .filter(([name]) => {
+      const n = normalize(name);
+      if (f.cat && categoryOfItem(name, catalog!.map) !== f.cat) return false;
+      if (!terms.length) return true;
+      return terms.some((t) => t.startsWith("#")
+        ? (catalog!.tags[n] ?? []).some((tag) => normalize(tag) === normalize(t.slice(1)))
+        : n.includes(normalize(t)));
+    })
+    .map(([name, [q, t]]) => [name, q, t] as ItemRow);
+}
+const splitTerms = (v: string | null) => (v ?? "").split(/[|,]/).map((x) => x.trim()).filter(Boolean);
 
 function kpi(s: DaySummary, f: string): DataResult {
   if (f === "covers") return { kind: "kpi", value: s.covers, unit: "" };
@@ -136,6 +166,50 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
           ? { kind: "list", items: items.map(([label, [n, t]]) => ({ label, value: by === 0 ? `${n.toLocaleString("fr-FR")} vendus · ${Math.round(t).toLocaleString("fr-FR")} €` : `${Math.round(t).toLocaleString("fr-FR")} € · ${n.toLocaleString("fr-FR")} vendus` })) }
           : { kind: "empty", reason: `Aucune vente${cat ? ` en ${CATEGORY_LABEL[cat as Category]?.toLowerCase() ?? cat}` : ""} (${monthScope ? "ce mois-là" : span})` };
       }
+      // Détail des ventes par article sur une période libre, avec filtres (pour le chat et les blocs).
+      if (key === "sales.items") {
+        const to = q.get("to") ?? today;
+        const from = q.get("from") ?? shift(to, -((Number(q.get("days")) || 30) - 1));
+        const rows = await itemRows(from, to, { mode: q.get("mode") ?? undefined, terms: splitTerms(q.get("q")), cat: q.get("cat") ?? undefined });
+        const by = (opts.by ?? q.get("by")) === "qty" ? 1 : 2;
+        rows.sort((a, b) => b[by] - a[by]);
+        const tq = rows.reduce((a, r) => a + r[1], 0), tc = rows.reduce((a, r) => a + r[2], 0);
+        if (!rows.length) return { kind: "empty", reason: `Aucune vente trouvée du ${frShort(from)} au ${frShort(to)}` };
+        return { kind: "list", items: [
+          { label: `Total du ${frShort(from)} au ${frShort(to)} · ${rows.length} articles`, value: `${tq.toLocaleString("fr-FR")} vendus · ${eur0(tc)}` },
+          ...rows.slice(0, Math.min(40, Number(q.get("n")) || 12)).map(([name, n, t]) => ({ label: name, value: `${n.toLocaleString("fr-FR")} vendus · ${eur0(t)}` })),
+        ] };
+      }
+      // Comparaison de groupes d'articles avec l'an dernier (même jours de la semaine) ou la période précédente.
+      if (key === "sales.compare") {
+        const n = Number(q.get("days")) || 30;
+        const to = q.get("to") ?? today;
+        const from = q.get("from") ?? shift(to, -(n - 1));
+        const span = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+        const back = q.get("vs") === "previous" ? span : 364;
+        const pFrom = shift(from, -back), pTo = shift(to, -back);
+        const mode = q.get("mode") ?? undefined;
+        const groups = (q.get("groups") ?? "").split(";").map((g) => g.trim()).filter(Boolean).map((g) => {
+          const [label, terms] = g.includes(":") ? [g.slice(0, g.indexOf(":")), g.slice(g.indexOf(":") + 1)] : [g, g];
+          return { label: label.trim(), terms: splitTerms(terms) };
+        });
+        if (!groups.length) groups.push({ label: "Tout", terms: [] });
+        const items = [{ label: `Période : ${frShort(from)} → ${frShort(to)}${mode ? ` · ${mode}` : ""}`, value: `comparée au ${frShort(pFrom)} → ${frShort(pTo)}` }];
+        let a = [0, 0], b = [0, 0];
+        for (const g of groups) {
+          const [now, before] = await Promise.all([itemRows(from, to, { mode, terms: g.terms }), itemRows(pFrom, pTo, { mode, terms: g.terms })]);
+          const qn = now.reduce((x, r) => x + r[1], 0), cn = now.reduce((x, r) => x + r[2], 0);
+          const qb = before.reduce((x, r) => x + r[1], 0), cb = before.reduce((x, r) => x + r[2], 0);
+          a = [a[0] + qn, a[1] + cn]; b = [b[0] + qb, b[1] + cb];
+          items.push({ label: g.label, value: `${qn} vendus · ${eur0(cn)} (avant : ${qb} · ${eur0(cb)}) → CA ${pct(cn, cb)}, quantités ${pct(qn, qb)}` });
+        }
+        if (groups.length > 1) items.push({ label: "Ensemble", value: `${a[0]} vendus · ${eur0(a[1])} (avant : ${b[0]} · ${eur0(b[1])}) → CA ${pct(a[1], b[1])}` });
+        return { kind: "list", items };
+      }
+      if (key === "sales.tags") {
+        const c = await getCatalog();
+        return { kind: "list", items: c.tagNames.map((t) => ({ label: t, value: "" })) };
+      }
       if (key === "sales.categories") {
         const total = sumDays(await getDays(shift(today, -(days - 1)), today));
         const cats = await getCategories();
@@ -208,6 +282,9 @@ sales.today.since.covers?h=18 | sales.today.since.orders?h=18 | sales.today.sinc
 sales.top30 : top ventes des 30 derniers jours, tous articles (list) ; sales.top?scope=month : top du mois civil (du 1er à la fin du mois du jour affiché), combinable avec &cat=
 sales.top?cat=boissons | sales.top?cat=plats | sales.top?cat=entrees | sales.top?cat=formules | sales.top?cat=desserts | sales.top?cat=boutique : top ventes d'une catégorie Zelty (list) ; ajouter &by=qty pour classer par quantité, &n=10 pour le nombre de lignes
 sales.categories : CA par catégorie (plats, boissons, desserts…) (series, idéal en anneau)
+sales.items?from=AAAA-MM-JJ&to=AAAA-MM-JJ&q=whisky|saké&mode=emporter&cat=boutique&by=ca&n=20 : ventes par article sur n'importe quelle période (années passées comprises), quantités ET CA, avec total ; q = mots du nom (séparés par |) ou catégories Zelty préfixées par # (ex. q=#Vaisselle|#Ustensiles) ; mode = surplace | emporter | livraison ; days=30 à la place de from (list)
+sales.compare?groups=Whisky:whisky;Saké:sake;Vaisselle:vaisselle,ustensile,#Ustensiles&days=30&mode=emporter&vs=lastyear : compare des groupes d'articles (quantités et CA) avec la même période l'an dernier (vs=lastyear, mêmes jours de la semaine) ou la période précédente (vs=previous) ; from/to possibles (list)
+sales.tags : noms des catégories Zelty du catalogue, à utiliser avec # (list)
 → Pour sales.top*, sales.top30 et sales.categories, la période se fixe avec period = 1 (jour), 7 (semaine) ou 30 (mois) ; « top boissons de la semaine » = period 7, sans sélecteur. Ajoute period_picker = true seulement si l'utilisateur demande un sélecteur.
 sales.query?from=AAAA-MM-JJ&to=AAAA-MM-JJ&group=day|month&item=mot : ventes libres ; avec item = quantités vendues des articles contenant ce mot (series)
 weather.forecast : météo 7 jours (list)

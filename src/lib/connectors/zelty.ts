@@ -17,13 +17,14 @@ export type DaySummary = {
   hoursCa: number[]; // CA par heure
   hoursCovers: number[]; // couverts par heure
   items: Record<string, [number, number]>; // nom -> [quantité, CA €]
+  itemsByMode: Record<string, Record<string, [number, number]>>; // mode -> nom -> [quantité, CA €]
   modes: Record<string, [number, number, number]>; // mode Zelty (eat_in, takeaway, delivery…) -> [commandes, CA €, couverts]
   caHT: number; // CA hors taxes
   taxes: Record<string, [number, number]>; // taux TVA (ex. "10") -> [base HT €, TVA €]
   payments: Record<string, number>; // mode de règlement (CB, Espèces, Ticket resto…) -> montant €
 };
 
-const emptyDay = (): DaySummary => ({ ca: 0, orders: 0, covers: 0, hours: Array(24).fill(0), hoursCa: Array(24).fill(0), hoursCovers: Array(24).fill(0), items: {}, modes: {}, caHT: 0, taxes: {}, payments: {} });
+const emptyDay = (): DaySummary => ({ ca: 0, orders: 0, covers: 0, hours: Array(24).fill(0), hoursCa: Array(24).fill(0), hoursCovers: Array(24).fill(0), items: {}, itemsByMode: {}, modes: {}, caHT: 0, taxes: {}, payments: {} });
 const num = (v: unknown): number => (typeof v === "number" ? v : typeof v === "string" ? Number(v) || 0 : 0);
 
 // ---------- file d'attente + reprise ----------
@@ -129,8 +130,12 @@ function addOrder(days: Map<string, DaySummary>, o: Json) {
   if (h >= 0 && h < 24) { d.hours[h] += 1; d.hoursCa[h] += amount; d.hoursCovers[h] += seats; }
   for (const it of (o.items ?? []) as Json[]) {
     const name = String(it.name ?? "?");
+    const ttc = num((it.price as Json)?.final_amount_inc_tax) / 100;
     const cur = d.items[name] ?? [0, 0];
-    d.items[name] = [cur[0] + 1, cur[1] + num((it.price as Json)?.final_amount_inc_tax) / 100];
+    d.items[name] = [cur[0] + 1, cur[1] + ttc];
+    const bm = (d.itemsByMode[mode] ??= {});
+    const cm = bm[name] ?? [0, 0];
+    bm[name] = [cm[0] + 1, cm[1] + ttc];
   }
   days.set(day, d);
 }
@@ -139,6 +144,7 @@ const round = (d: DaySummary): DaySummary => ({
   ...d,
   ca: Math.round(d.ca * 100) / 100,
   items: Object.fromEntries(Object.entries(d.items).map(([k, [q, t]]) => [k, [q, Math.round(t * 100) / 100]])),
+  itemsByMode: Object.fromEntries(Object.entries(d.itemsByMode).map(([m, it]) => [m, Object.fromEntries(Object.entries(it).map(([k, [q, t]]) => [k, [q, Math.round(t * 100) / 100]]))])),
   modes: Object.fromEntries(Object.entries(d.modes).map(([k, [n, t, c]]) => [k, [n, Math.round(t * 100) / 100, c]])),
   hoursCa: d.hoursCa.map((v) => Math.round(v * 100) / 100),
   caHT: Math.round(d.caHT * 100) / 100,
@@ -151,7 +157,8 @@ const addDays = (iso: string, n: number) => { const d = new Date(iso + "T12:00:0
 // Journées terminées déjà lues par ce serveur (elles ne changent plus).
 const dayMem = new Map<string, DaySummary>();
 // v5 : modes, heures, TVA par taux et modes de règlement (export comptable).
-const dayKey = (iso: string) => `zelty:day:v5:${iso}`;
+// v6 : + articles par mode de vente (sur place / à emporter).
+const dayKey = (iso: string) => `zelty:day:v6:${iso}`;
 
 let todayCache: { at: number; day: string; value: DaySummary } | null = null;
 
@@ -275,6 +282,10 @@ export function sumDays(list: Array<{ s: DaySummary }>): DaySummary {
     s.hours.forEach((n, h) => (out.hours[h] += n));
     (s.hoursCa ?? []).forEach((n, h) => (out.hoursCa[h] += n));
     (s.hoursCovers ?? []).forEach((n, h) => (out.hoursCovers[h] += n));
+    for (const [m, it] of Object.entries(s.itemsByMode ?? {})) {
+      const om = (out.itemsByMode[m] ??= {});
+      for (const [k, [q, t]] of Object.entries(it)) { const c = om[k] ?? [0, 0]; om[k] = [c[0] + q, c[1] + t]; }
+    }
     for (const [k, [q, t]] of Object.entries(s.items)) {
       const cur = out.items[k] ?? [0, 0];
       out.items[k] = [cur[0] + q, cur[1] + t];
@@ -299,7 +310,8 @@ export const CATEGORY_LABEL: Record<Category, string> = {
 
 type Tag = { id: number; name: string; id_parent: number | null };
 type Dish = { id: number; name: string; tags?: number[] };
-let catalogMem: { at: number; map: Record<string, Category> } | null = null;
+type Catalog = { at: number; map: Record<string, Category>; tags: Record<string, string[]>; tagNames: string[] };
+let catalogMem: Catalog | null = null;
 const normName = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 
 function categoryOfTags(tagIds: number[], tags: Map<number, Tag>): Category {
@@ -317,14 +329,16 @@ function categoryOfTags(tagIds: number[], tags: Map<number, Tag>): Category {
   return "autre";
 }
 
-/** Nom de plat (normalisé) → catégorie. Gardé 24 h. */
-export async function getCategories(): Promise<Record<string, Category>> {
-  if (catalogMem && Date.now() - catalogMem.at < 86_400_000) return catalogMem.map;
-  const saved = await kvGet<{ at: number; map: Record<string, Category> } | null>("zelty:catalog:v2", null);
-  if (saved && Date.now() - saved.at < 86_400_000) { catalogMem = saved; return saved.map; }
+/** Catalogue Zelty : nom de plat (normalisé) → catégorie et noms de ses catégories Zelty. Gardé 24 h. */
+export async function getCatalog(): Promise<Catalog> {
+  if (catalogMem && Date.now() - catalogMem.at < 86_400_000) return catalogMem;
+  const saved = await kvGet<Catalog | null>("zelty:catalog:v3", null);
+  if (saved && Date.now() - saved.at < 86_400_000) { catalogMem = saved; return saved; }
   const tagRes = await zeltyGet("/catalog/tags", { show_all: "1", all_restaurants: "1" });
   const tags = new Map<number, Tag>(((tagRes.tags ?? []) as Tag[]).map((t) => [t.id, t]));
+  const chainNames = (id: number) => { const out: string[] = []; for (let t = tags.get(id), g = 0; t && g < 6; t = t.id_parent ? tags.get(t.id_parent) : undefined, g++) out.push(t.name); return out; };
   const map: Record<string, Category> = {};
+  const dishTags: Record<string, string[]> = {};
   for (let offset = 0; offset < 20000; offset += 2500) {
     const res = await zeltyGet("/catalog/dishes", { limit: "2500", offset: String(offset), show_all: "1", all_restaurants: "1" });
     const list = (res.dishes ?? []) as Dish[];
@@ -332,6 +346,8 @@ export async function getCategories(): Promise<Record<string, Category>> {
       const k = normName(d.name);
       const c = categoryOfTags(d.tags ?? [], tags);
       if (c !== "autre" || !map[k]) map[k] = c; // un doublon sans catégorie n'écrase pas une catégorie connue
+      const names = [...new Set((d.tags ?? []).flatMap(chainNames))];
+      if (names.length) dishTags[k] = [...new Set([...(dishTags[k] ?? []), ...names])];
     }
     if (list.length < 2500) break;
   }
@@ -340,11 +356,16 @@ export async function getCategories(): Promise<Record<string, Category>> {
     const res = await zeltyGet("/catalog/menus", { limit: "2500", show_all: "1", all_restaurants: "1" });
     for (const m of (res.menus ?? []) as Dish[]) map[normName(m.name)] = "formules";
   } catch { /* pas de menus : on garde le reste */ }
-  const value = { at: Date.now(), map };
+  const value: Catalog = { at: Date.now(), map, tags: dishTags, tagNames: [...new Set([...tags.values()].map((t) => t.name))].sort((a, b) => a.localeCompare(b, "fr")) };
   catalogMem = value;
-  await kvSet("zelty:catalog:v2", value);
-  return map;
+  await kvSet("zelty:catalog:v3", value);
+  return value;
 }
+export async function getCategories(): Promise<Record<string, Category>> {
+  return (await getCatalog()).map;
+}
+export const normalize = normName;
+
 // Secours par mots-clés quand un article n'a pas de catégorie dans Zelty.
 const KEYWORDS: Array<[RegExp, Category]> = [
   [/\b(cafe|the|jus|coca|soda|eau|limonade|ramune|biere|kirin|asahi|sapporo|sake|vin|champagne|whisky|cocktail|umeshu|calpis|perrier|ginger)\b/, "boissons"],
