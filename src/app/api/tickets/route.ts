@@ -12,7 +12,9 @@ export async function GET(req: Request) {
   const user = await getUser();
   if (!user) return NextResponse.json({ error: "Non connecté" }, { status: 401 });
   const q = new URL(req.url).searchParams;
-  const company = { ...DEFAULT_COMPANY, ...(await kvGet<Partial<Company>>("company", {})) };
+  const saved = await kvGet<Partial<Company>>("company", {});
+  // Les champs laissés vides gardent les valeurs connues (SIRET, TVA…).
+  const company = { ...DEFAULT_COMPANY, ...Object.fromEntries(Object.entries(saved).filter(([, v]) => v)) } as Company;
   const date = q.get("date"), amount = Number(String(q.get("amount") ?? "").replace(",", "."));
   if (!date) return NextResponse.json({ company, last: await kvGet<{ date: string; amount: number } | null>(`tickets:last:${user.id}`, null) });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !(amount > 0)) return NextResponse.json({ error: "Date ou montant invalide" }, { status: 400 });
