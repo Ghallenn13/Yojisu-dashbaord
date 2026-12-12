@@ -102,6 +102,31 @@ export default function StudioTool() {
     const blob = await zip.generateAsync({ type: "blob" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "photos Yojisu.zip"; a.click();
   }
+  // Retouche avec Gemini (abonnement de Raphaël, sans API) : consigne copiée + Gemini ouvert dans un onglet.
+  const geminiPrompt = () => {
+    const picked = all.filter((p) => chosen.includes(p.id));
+    return [
+      "Retouche cette photo produit pour la boutique en ligne du restaurant japonais Yojis'u.",
+      "Garde l'objet exactement tel qu'il est : même forme, mêmes couleurs, mêmes motifs, même texte éventuel. Ne rien inventer ni ajouter.",
+      ...picked.map((p) => `- ${p.instruction}`),
+      "Cadrage carré 1:1, objet centré avec de la marge autour, lumière douce de studio, rendu photo réaliste, aucun texte ni logo ajouté.",
+    ].join("\n");
+  };
+  async function openGemini() {
+    try { await navigator.clipboard.writeText(geminiPrompt()); } catch { /* le texte reste visible ci-dessous */ }
+    window.open("https://gemini.google.com/app", "_blank", "noopener");
+    setMsg("Consigne copiée. Dans Gemini : colle-la (Ctrl+V ou appui long › Coller), ajoute ta photo et envoie. Télécharge le résultat, puis remets-le ici avec « Depuis l'ordi ou le téléphone ».");
+  }
+  async function downloadOriginals() {
+    const JSZip = (await import("jszip")).default;
+    const zip = new JSZip();
+    await Promise.all(selected.map(async (im, i) => {
+      const blob = await (await fetch(im.src)).blob();
+      zip.file(`${String(i + 1).padStart(2, "0")} original.${ext(blob)}`, blob);
+    }));
+    const blob = await zip.generateAsync({ type: "blob" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "originaux Yojisu.zip"; a.click();
+  }
   const field = (k: string, l: string, rows = 1) => (
     <label className="flex flex-col gap-1 text-xs text-muted">{l}
       {rows > 1
@@ -159,6 +184,8 @@ export default function StudioTool() {
               <button onClick={run} disabled={!selected.length || !!progress} className={btnGold + " disabled:opacity-50"}>
                 {progress ? "Traitement en cours…" : `Traiter ${selected.length} photo${selected.length > 1 ? "s" : ""}`}
               </button>
+              <button onClick={openGemini} disabled={!selected.length} className={btnLine} title={geminiPrompt()}>Retoucher dans Gemini</button>
+              {selected.some((im) => !im.src.startsWith("blob:") && !im.src.startsWith("data:")) && <button onClick={downloadOriginals} className="text-xs text-gold underline underline-offset-2">Télécharger les originaux</button>}
               <span className="text-xs text-muted">Fond : {all.find((p) => chosen.includes(p.id) && p.kind === "fond")?.label ?? "aucun (détourage transparent)"} · retouches : {all.filter((p) => chosen.includes(p.id) && p.kind === "retouche").map((p) => p.label).join(", ") || "aucune"}</span>
             </div>
           )}
