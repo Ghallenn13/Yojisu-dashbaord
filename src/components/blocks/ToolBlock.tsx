@@ -12,6 +12,7 @@ import StudioTool from "../modules/StudioTool";
 import VeilleTool from "../modules/VeilleTool";
 import SettingsTool from "../modules/SettingsTool";
 import AccountingExport from "../modules/AccountingExport";
+import TicketsTool from "../modules/TicketsTool";
 
 export default function ToolBlock({ block }: { block: Block }) {
   switch (block.type) {
@@ -27,6 +28,7 @@ export default function ToolBlock({ block }: { block: Block }) {
     case "veille": return <VeilleTool />;
     case "settings": return <SettingsTool />;
     case "accounting": return <AccountingExport />;
+    case "tickets": return <TicketsTool />;
     default: return <div className="text-xs text-muted">Bloc inconnu</div>;
   }
 }

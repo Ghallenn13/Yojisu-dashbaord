@@ -21,7 +21,8 @@ export type BlockType =
   | "labels"
   | "veille"
   | "settings"
-  | "accounting"; // export comptable mensuel
+  | "accounting" // export comptable mensuel
+  | "tickets"; // duplicata de tickets clients
 
 export type Block = {
   id: string;

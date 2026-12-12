@@ -74,6 +74,11 @@ export const MODULES: ModuleDef[] = [
     defaultBlocks: [b("a1", "calendar", "Calendrier partagé", 0, 0, 12, 15)],
   },
   {
+    id: "tickets", label: "Tickets clients", group: "outils",
+    topics: "retrouver le ticket d'un client, duplicata, facture, note de frais, ticket détaillé ou sans détail, à partir de la date et du montant",
+    defaultBlocks: [b("t1", "tickets", "Retrouver un ticket client", 0, 0, 12, 10)],
+  },
+  {
     id: "chef", label: "Chef IA", group: "outils",
     topics: "créer une recette, un plat, un cocktail, un dessert, idées de plat du jour",
     defaultBlocks: [b("f1", "chef", "Chef IA", 0, 0, 12, 12)],

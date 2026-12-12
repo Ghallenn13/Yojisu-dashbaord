@@ -103,7 +103,7 @@ export function HubProvider({ children, user }: { children: React.ReactNode; use
           mutate(a.page, (bs) => bs.map((b) => (b.id === a.id ? { ...b, ...patch, layout: { ...b.layout, ...(w ? { w: Number(w) } : {}), ...(h ? { h: Number(h) } : {}) } } : b)));
         }
         if (a.type === "remove_block") mutate(a.page, (bs) => bs.filter((b) => b.id !== a.id));
-        if (a.type === "refresh") setRefresh((r) => ({ ...r, [a.target]: (r[a.target] ?? 0) + 1 }));
+        if (a.type === "refresh") { setRefresh((r) => ({ ...r, [a.target]: (r[a.target] ?? 0) + 1 })); if (a.target === "closures") setDataTick((t) => t + 1); }
       }
     },
   };

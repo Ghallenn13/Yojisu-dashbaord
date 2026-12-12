@@ -7,6 +7,7 @@ import { getForecast } from "../connectors/weather";
 import { readInvoiceLines, readInvoiceTotals } from "../connectors/google";
 import { kvGet } from "../store";
 import { frShort, categoryOf } from "../notes";
+import { closedChecker } from "../closures";
 import { forecastWeek, forecastAccuracy, serviceOf } from "../forecast";
 
 export type DataResult =
@@ -148,10 +149,20 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
           if (field === "avg") return { ...base, ref };
           if (isMonth) {
             const endOfMonth = monthSpan(today, "9999-12-31")[1];
-            const full = sumDays(await getDays(ly(from), ly(endOfMonth)));
-            const goal = { label: "Objectif = mois N-1", value: val(full) };
             const running = to < endOfMonth;
-            const projection = running && ref.value > 0 ? Math.round(base.value * (goal.value / ref.value)) : undefined;
+            const fullList = await getDays(ly(from), ly(endOfMonth));
+            const fullValue = val(sumDays(fullList));
+            // Jours restants du mois : seuls ceux où l'on est ouvert cette année comptent (congés, fermetures).
+            const closedOn = await closedChecker();
+            const rest = fullList.filter(({ day }) => shift(day, 364) > to);
+            const restOpen = rest.filter(({ day }) => !closedOn(shift(day, 364)));
+            const closedDays = rest.length - restOpen.length;
+            const restValue = restOpen.reduce((a, { s: d }) => a + val(d), 0);
+            const goal = {
+              label: closedDays ? `Objectif = N-1 sur les jours ouverts (${closedDays} j fermés ; mois N-1 complet : ${fmtShort(fullValue)})` : "Objectif = mois N-1",
+              value: Math.round((ref.value + (running ? restValue : 0)) * 100) / 100,
+            };
+            const projection = running && ref.value > 0 ? Math.round(base.value + restValue * (base.value / ref.value)) : undefined;
             // Où l'on devrait en être à cette date pour suivre l'an dernier (en % de l'objectif).
             const pace = goal.value > 0 ? ref.value / goal.value : undefined;
             return { ...base, ref, goal, projection, pace };
@@ -376,6 +387,8 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
     return { kind: "empty", reason: e instanceof Error ? e.message : "Erreur de chargement" };
   }
 }
+
+const fmtShort = (n: number) => Math.round(n).toLocaleString("fr-FR");
 
 /** Liste lisible des sources, donnée au chat pour qu'il sache quoi brancher. */
 export const SOURCE_CATALOG = `

@@ -7,6 +7,7 @@
 // - effet de la pluie mesuré sur ton propre historique (calculé chaque nuit), appliqué si la météo annonce de la pluie.
 import { env } from "./env";
 import { getDays, sumDays, parisToday, type DaySummary } from "./connectors/zelty";
+import { closedChecker } from "./closures";
 import { kvGet, kvGetMany, kvSet } from "./store";
 
 export type Service = "midi" | "soir";
@@ -99,7 +100,7 @@ export async function forecastWeek(start = shift(parisToday(), 1), days = 7): Pr
   for (const t of targets) for (let k = 1; k <= 6; k++) { const d = shift(t, -7 * k); if (d < today) need.push(d); }
   for (const t of targets) need.push(shift(t, -364), shift(t, -728));
   for (let k = 1; k <= 28; k++) { const d = shift(today, -k); need.push(d, shift(d, -364)); }
-  const [hist, weather, model] = await Promise.all([history(need.filter((d) => d < today)), weatherWeek().catch(() => ({} as Record<string, NonNullable<DayForecast["weather"]>>)), kvGet<WeatherModel | null>("forecast:weather-model", null)]);
+  const [hist, weather, model, closedOn] = await Promise.all([history(need.filter((d) => d < today)), weatherWeek().catch(() => ({} as Record<string, NonNullable<DayForecast["weather"]>>)), kvGet<WeatherModel | null>("forecast:weather-model", null), closedChecker()]);
 
   const svc = (d: string | undefined, s: Service) => (d && hist.has(d) ? serviceOf(hist.get(d)!, s) : null);
   const trend = (s: Service, m: "covers" | "ca") => {
@@ -117,6 +118,12 @@ export async function forecastWeek(start = shift(parisToday(), 1), days = 7): Pr
     if (ph) notes.push(ph);
     if (sh) notes.push(sh);
     const w = weather[t];
+    const shut = closedOn(t);
+    if (shut) {
+      const zero = { covers: 0, ca: 0, low: 0, high: 0 };
+      out.push({ date: t, closed: true, midi: zero, soir: zero, weather: w, notes: [shut.label || "fermeture"] });
+      continue;
+    }
     const one = (s: Service): ServiceForecast & { open: boolean } => {
       const recent = Array.from({ length: 6 }, (_, k) => svc(shift(t, -7 * (k + 1)), s)).filter((x): x is NonNullable<typeof x> => !!x);
       const openRecent = recent.filter((x) => x.orders > 0);

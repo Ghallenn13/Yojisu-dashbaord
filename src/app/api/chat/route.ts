@@ -7,6 +7,8 @@ import { canSee } from "@/lib/auth";
 import { MODULES } from "@/lib/modules";
 import { getSource, SOURCE_CATALOG } from "@/lib/data/sources";
 import { kvGet, kvSet } from "@/lib/store";
+import { findTickets } from "@/lib/connectors/zelty";
+import { listClosures, saveClosures } from "@/lib/closures";
 import type { Block } from "@/lib/blocks";
 import { labelsFromInvoice } from "@/lib/labels";
 
@@ -18,7 +20,7 @@ export type ChatAction =
   | { type: "add_block"; page: string; block: Omit<Block, "id" | "layout"> & { w?: number; h?: number } }
   | { type: "update_block"; page: string; id: string; patch: Partial<Block> }
   | { type: "remove_block"; page: string; id: string }
-  | { type: "refresh"; target: "calendar" | "studio" | "labels" };
+  | { type: "refresh"; target: "calendar" | "studio" | "labels" | "tickets" | "closures" };
 
 const TOOLS: Anthropic.Tool[] = [
   {
@@ -69,6 +71,16 @@ const TOOLS: Anthropic.Tool[] = [
     name: "make_labels",
     description: "Prépare les étiquettes boutique à partir d'une facture fournisseur déjà traitée (historique des prix du Drive) : la plus récente du fournisseur, ou un numéro de facture précis. Affiche ensuite le tableau dans l'onglet boutique.",
     input_schema: { type: "object", properties: { supplier: { type: "string", description: "fournisseur, ex. JFC" }, invoice: { type: "string", description: "numéro de facture, si précisé" } }, required: ["supplier"] },
+  },
+  {
+    name: "set_closure",
+    description: "Enregistre (ou retire) une fermeture exceptionnelle ou des congés du restaurant, dates incluses. Les projections du mois, objectifs et prévisions en tiennent compte. « on ferme le 19 au soir » = premier jour fermé le 20.",
+    input_schema: { type: "object", properties: { from: { type: "string", description: "premier jour fermé AAAA-MM-JJ" }, to: { type: "string", description: "dernier jour fermé AAAA-MM-JJ" }, label: { type: "string" }, remove: { type: "boolean", description: "true pour supprimer la fermeture qui couvre ces dates" } }, required: ["from"] },
+  },
+  {
+    name: "find_ticket",
+    description: "Retrouve le ticket d'un client dans Zelty à partir de la date et du montant TTC, et l'affiche dans l'onglet tickets où l'utilisateur choisit « Ticket détaillé » ou « Sans détail » (duplicata imprimable ou PDF).",
+    input_schema: { type: "object", properties: { date: { type: "string", description: "AAAA-MM-JJ" }, amount: { type: "number", description: "montant TTC en euros, ex. 56.8" } }, required: ["date", "amount"] },
   },
   {
     name: "add_studio_preset",
@@ -152,6 +164,28 @@ ${(blocks ?? []).map((b) => `- ${b.id} | ${b.type}${b.chart ? `/${b.chart}` : ""
           if (currentPage !== "boutique" && visible.some((m) => m.id === "boutique")) { currentPage = "boutique"; actions.push({ type: "navigate", page: "boutique" }); }
           actions.push({ type: "refresh", target: "labels" });
           out = `${d.title} : ${kept.length} étiquettes prêtes sur ${d.labels.length} lignes (écartées : ${d.labels.filter((l) => !l.boutique).map((l) => l.nom).join(", ") || "aucune"}). Le tableau est affiché, l'utilisateur peut vérifier puis cliquer sur « Télécharger les étiquettes ».`;
+        } catch (e) {
+          out = e instanceof Error ? e.message : "échec";
+        }
+      } else if (u.name === "set_closure") {
+        const from = String(input.from ?? ""), to = String(input.to || input.from || "");
+        const list = await listClosures();
+        const next = input.remove
+          ? list.filter((c) => !(c.from <= to && c.to >= from))
+          : [...list.filter((c) => !(c.from <= to && c.to >= from)), { id: crypto.randomUUID(), from, to, label: String(input.label ?? "Fermeture") }];
+        await saveClosures(next);
+        actions.push({ type: "refresh", target: "closures" });
+        out = input.remove ? "Fermeture retirée." : `Fermeture enregistrée du ${from} au ${to} inclus. Les projections et prévisions en tiennent compte.`;
+      } else if (u.name === "find_ticket") {
+        try {
+          const date = String(input.date ?? ""), amount = Number(input.amount);
+          const r = await findTickets(date, amount);
+          await kvSet(`tickets:last:${user.id}`, { date, amount });
+          if (currentPage !== "tickets" && visible.some((m) => m.id === "tickets")) { currentPage = "tickets"; actions.push({ type: "navigate", page: "tickets" }); }
+          actions.push({ type: "refresh", target: "tickets" });
+          out = r.tickets.length
+            ? `${r.exact ? "" : "Aucun ticket au montant exact ; les plus proches : "}${r.tickets.map((t) => `n° ${t.ref} à ${new Date(t.createdAt).toLocaleTimeString("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit" })}, ${t.ttc} €`).join(" ; ")}. Affiché dans l'onglet Tickets clients : l'utilisateur clique « Ticket détaillé » ou « Sans détail ».`
+            : "Aucun ticket ce jour-là à ce montant (ni à 2 € près).";
         } catch (e) {
           out = e instanceof Error ? e.message : "échec";
         }

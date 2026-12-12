@@ -414,3 +414,68 @@ export async function getPaymentMethods(): Promise<Record<string, string>> {
   return map;
 }
 export const methodName = (key: string, map: Record<string, string>) => (key.startsWith("#") ? map[key.slice(1)] ?? `Moyen n°${key.slice(1)}` : key === "Espèce" ? "Espèces" : key);
+
+// ---------- tickets clients (duplicata) ----------
+export type TicketLine = { name: string; qty: number; unit: number; total: number; rate: number; options: string[] };
+export type Ticket = {
+  id: string; ref: string; createdAt: string; closedAt?: string; mode: string; seats: number;
+  ttc: number; ht: number; discount: number;
+  lines: TicketLine[];
+  taxes: Array<{ rate: number; base: number; tva: number; ttc: number }>;
+  payments: Array<{ method: string; amount: number }>;
+};
+
+function toTicket(o: Json, methods: Record<string, string>): Ticket {
+  const ttc = num((o.price as Json)?.final_amount_inc_tax) / 100;
+  const groups = new Map<string, TicketLine>();
+  const perRate = new Map<number, [number, number]>();
+  let original = 0, itemsTtc = 0;
+  for (const it of (o.items ?? []) as Json[]) {
+    const pr = (it.price as Json) ?? {};
+    const final = num(pr.final_amount_inc_tax) / 100;
+    original += num(pr.original_amount_inc_tax ?? pr.final_amount_inc_tax) / 100;
+    itemsTtc += final;
+    const tax = (pr.tax as Json) ?? {};
+    const rate = num(tax.tax_rate) / 100;
+    const cur = perRate.get(rate) ?? [0, 0];
+    perRate.set(rate, [cur[0] + final, cur[1] + num(tax.tax_amount) / 100]);
+    const options = ((it.modifiers ?? []) as Json[]).map((m) => String(m.name ?? "")).filter(Boolean);
+    const key = `${it.name}|${final}|${options.join(",")}`;
+    const g = groups.get(key) ?? { name: String(it.name ?? "Article"), qty: 0, unit: final, total: 0, rate, options };
+    g.qty += 1; g.total += final;
+    groups.set(key, g);
+  }
+  // Remise globale éventuelle : la TVA est ramenée au total réellement payé.
+  const ratio = itemsTtc > 0 ? ttc / itemsTtc : 1;
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const taxes = [...perRate.entries()].sort((a, b) => a[0] - b[0]).map(([rate, [t, v]]) => ({ rate, ttc: r2(t * ratio), tva: r2(v * ratio), base: r2((t - v) * ratio) }));
+  const payments = ((o.transactions ?? []) as Json[]).map((t) => {
+    const named = typeof t.method === "string" ? t.method : (t.method as Json)?.name ?? t.method_name;
+    const key = named ? String(named) : t.id_transaction_method ? `#${t.id_transaction_method}` : "Autre";
+    return { method: methodName(key, methods), amount: r2(num(t.price ?? t.amount) / 100) };
+  });
+  return {
+    id: String(o.id ?? ""), ref: String(o.display_id ?? o.ref ?? o.id ?? ""), createdAt: String(o.created_at ?? ""), closedAt: o.closed_at ? String(o.closed_at) : undefined,
+    mode: String(o.mode ?? ""), seats: num(o.seats ?? o.covers), ttc: r2(ttc), ht: r2(num((o.price as Json)?.final_amount_exc_tax) / 100),
+    discount: r2(Math.max(0, original - ttc)),
+    lines: [...groups.values()].map((g) => ({ ...g, total: r2(g.total) })),
+    taxes, payments,
+  };
+}
+
+/** Tickets d'un jour dont le montant correspond (au centime), sinon les plus proches (± 2 €). */
+export async function findTickets(day: string, amount: number): Promise<{ exact: boolean; tickets: Ticket[] }> {
+  const seen = new Set<string>();
+  const orders: Json[] = [];
+  const add = (list: Json[]) => { for (const o of list) { const id = String(o.id ?? ""); if (o.status === "cancelled" || String(o.created_at ?? "").slice(0, 10) !== day || seen.has(id)) continue; seen.add(id); orders.push(o); } };
+  add(await listOrders({ from: day, to: day }));
+  const yesterday = (() => { const d = new Date(parisToday() + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); })();
+  if (day >= yesterday) { add(await listOrders({ noz: "1" })); add(await listOrders({ opened: "1" })); }
+  const methods = await getPaymentMethods().catch(() => ({} as Record<string, string>));
+  const cents = Math.round(amount * 100);
+  const total = (o: Json) => num((o.price as Json)?.final_amount_inc_tax);
+  const exact = orders.filter((o) => total(o) === cents);
+  if (exact.length) return { exact: true, tickets: exact.map((o) => toTicket(o, methods)) };
+  const near = orders.filter((o) => Math.abs(total(o) - cents) <= 200).sort((a, b) => Math.abs(total(a) - cents) - Math.abs(total(b) - cents)).slice(0, 5);
+  return { exact: false, tickets: near.map((o) => toTicket(o, methods)) };
+}
