@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE, loginEnabled, verifySession } from "@/lib/auth";
+import { SESSION_COOKIE, loginEnabled, sessionKey, verifySession } from "@/lib/auth";
 
-const PUBLIC = ["/login", "/api/login", "/manifest.webmanifest", "/sw.js", "/icon-192.png", "/icon-512.png", "/favicon.ico"];
+// /api/cron/daily a sa propre vérification (Vercel Cron).
+const PUBLIC = ["/login", "/api/login", "/api/cron/daily", "/manifest.webmanifest", "/sw.js", "/icon-192.png", "/icon-512.png", "/favicon.ico"];
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
@@ -15,7 +16,7 @@ export async function middleware(req: NextRequest) {
   }
   if (PUBLIC.some((p) => pathname === p) || pathname.startsWith("/_next")) return NextResponse.next();
 
-  const user = await verifySession(req.cookies.get(SESSION_COOKIE)?.value, process.env.SESSION_SECRET ?? "");
+  const user = await verifySession(req.cookies.get(SESSION_COOKIE)?.value, sessionKey());
   if (!user) {
     if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Non connecté" }, { status: 401 });
     const url = req.nextUrl.clone();

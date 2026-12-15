@@ -2,8 +2,12 @@
 export type Role = "admin" | "direction" | "comptable";
 export type SessionUser = { id: string; role: Role; open?: boolean };
 
-/** Connexion désactivée par défaut. Mettre HUB_LOGIN=on dans Vercel pour la réactiver. */
-export const loginEnabled = () => process.env.HUB_LOGIN === "on";
+/** Protection par mot de passe seul : variable HUB_PASSWORD dans Vercel.
+ *  (HUB_LOGIN=on garde l'ancien mode identifiant + mot de passe.) Sans l'une ni l'autre, le hub est ouvert. */
+export const passwordOnly = () => !!process.env.HUB_PASSWORD && process.env.HUB_LOGIN !== "on";
+export const loginEnabled = () => !!process.env.HUB_PASSWORD || process.env.HUB_LOGIN === "on";
+/** Clé de signature des sessions. Elle inclut le mot de passe : le changer déconnecte tous les appareils. */
+export const sessionKey = () => `${process.env.SESSION_SECRET ?? ""}|${process.env.HUB_PASSWORD ?? ""}|yojisu-hub`;
 export const OPEN_USER: SessionUser = { id: "raphael", role: "admin", open: true };
 
 export const SESSION_COOKIE = "yojisu_session";
@@ -41,7 +45,7 @@ export function parseUsers(raw: string): Array<SessionUser & { password: string 
 }
 
 export async function signSession(user: SessionUser, secret: string): Promise<string> {
-  const payload = b64url(enc.encode(JSON.stringify({ ...user, exp: Date.now() + 1000 * 60 * 60 * 24 * 30 })));
+  const payload = b64url(enc.encode(JSON.stringify({ ...user, exp: Date.now() + 1000 * 60 * 60 * 24 * 90 })));
   return `${payload}.${await hmac(secret, payload)}`;
 }
 

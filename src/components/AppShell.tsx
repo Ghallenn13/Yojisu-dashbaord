@@ -78,10 +78,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         {!hub.user.open && <button
           onClick={async () => { await fetch("/api/logout", { method: "POST" }); location.href = "/login"; }}
           className="size-9 rounded-full bg-line text-gold text-sm uppercase"
-          aria-label={`Se déconnecter (${hub.user.id})`}
-          title={`${hub.user.id} · se déconnecter`}
+          aria-label="Verrouiller le hub (se déconnecter)"
+          title="Verrouiller le hub"
         >
-          {hub.user.id[0]}
+          <svg viewBox="0 0 24 24" className="size-4 mx-auto" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
         </button>}
       </header>
 
