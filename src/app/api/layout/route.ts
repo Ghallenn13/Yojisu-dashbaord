@@ -16,6 +16,7 @@ export async function GET(req: Request) {
   let saved = await kvGet<Block[] | null>(`layout:${user.id}:${page}`, null);
   if (!saved && page === "agenda") saved = await mergeAgenda(user.id);
   if (saved) saved = await migrate(user.id, page, saved, mod.defaultBlocks);
+  if (saved) saved = await addFicheBlocks(user.id, page, saved);
   return NextResponse.json({ blocks: saved ?? mod.defaultBlocks });
 }
 
@@ -99,4 +100,26 @@ async function mergeAgenda(userId: string): Promise<Block[] | null> {
   ];
   await kvSet(`layout:${userId}:agenda`, merged);
   return merged;
+}
+
+/** Fiches techniques (validé par Raphaël le 15/12) : bloc en tête de Recettes & fiches, bloc ratio en bas d'Achats & marges. Une seule fois. */
+async function addFicheBlocks(userId: string, page: string, blocks: Block[]): Promise<Block[]> {
+  if (page !== "recettes" && page !== "achats") return blocks;
+  const flag = `migrated:fiches:${userId}:${page}`;
+  if (await kvGet<boolean>(flag, false)) return blocks;
+  let next = blocks;
+  if (page === "recettes" && !blocks.some((b) => b.type === "fiches")) {
+    next = [{ id: "f1", type: "fiches", title: "Fiches techniques", layout: { x: 0, y: 0, w: 12, h: 14 }, mobile: { order: 0 } }, ...blocks.map((b) => ({ ...b, layout: { ...b.layout, y: b.layout.y + 14 } }))];
+  }
+  if (page === "achats" && !blocks.some((b) => b.source === "fiches.ratios")) {
+    const bottom = Math.max(0, ...blocks.map((b) => b.layout.y + b.layout.h));
+    next = [...blocks, { id: "m1", type: "list", title: "Ratio matière des plats", source: "fiches.ratios", layout: { x: 0, y: bottom, w: 12, h: 6 } }];
+  }
+  if (next !== blocks) {
+    const histKey = `history:${userId}:${page}`;
+    await kvSet(histKey, [blocks, ...(await kvGet<Block[][]>(histKey, []))].slice(0, 30));
+    await kvSet(`layout:${userId}:${page}`, next);
+  }
+  await kvSet(flag, true);
+  return next;
 }

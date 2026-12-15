@@ -8,6 +8,8 @@ import { readInvoiceLines, readInvoiceTotals } from "../connectors/google";
 import { kvGet, kvSet } from "../store";
 import { frShort, categoryOf } from "../notes";
 import { closedChecker } from "../closures";
+import { monthGoal } from "../goals";
+import { fichesOverview } from "../fichesData";
 import { corrections, METRICS, predictDays, type DayPrediction, type Metric } from "../predict";
 import { forecastWeek, forecastAccuracy, serviceOf } from "../forecast";
 
@@ -165,17 +167,10 @@ async function getSourceInner(source: string, opts: { fresh?: boolean; days?: nu
             const fullValue = val(sumDays(fullList));
             // Jours restants du mois : seuls ceux où l'on est ouvert cette année comptent (congés, fermetures).
             const closedOn = await closedChecker();
-            const rest = fullList.filter(({ day }) => shift(day, 364) > to);
-            const restOpen = rest.filter(({ day }) => !closedOn(shift(day, 364)));
-            const closedDays = rest.length - restOpen.length;
-            const restValue = restOpen.reduce((a, { s: d }) => a + val(d), 0);
-            const goal = {
-              label: closedDays ? `Objectif = N-1 sur les jours ouverts (${closedDays} j fermés ; mois N-1 complet : ${fmtShort(fullValue)})` : "Objectif = mois N-1",
-              value: Math.round((ref.value + (running ? restValue : 0)) * 100) / 100,
-            };
-            const projection = running && ref.value > 0 ? Math.round(base.value + restValue * (base.value / ref.value)) : undefined;
-            // Où l'on devrait en être à cette date pour suivre l'an dernier (en % de l'objectif).
-            const pace = goal.value > 0 ? ref.value / goal.value : undefined;
+            const rest = fullList.filter(({ day }) => shift(day, 364) > to).map(({ day, s: d }) => ({ day: shift(day, 364), value: val(d) }));
+            const g = monthGoal(ref.value, rest, (d) => !!closedOn(d), base.value, running);
+            const goal = { label: g.closedDays ? `Objectif = N-1 sur les jours ouverts (${g.closedDays} j fermés ; mois N-1 complet : ${fmtShort(fullValue)})` : "Objectif = mois N-1", value: g.goal };
+            const { projection, pace } = g;
             return { ...base, ref, goal, projection, pace };
           }
           const goal = { label: "Objectif = même jour N-1", value: ref.value };
@@ -315,6 +310,47 @@ async function getSourceInner(source: string, opts: { fresh?: boolean; days?: nu
         return points.length ? { kind: "series", unit: "€", points } : { kind: "empty", reason: `Aucune vente (${span})` };
       }
     }
+    // Vue téléphone : le service de ce soir (et de ce midi), prévu contre déjà servi.
+    if (key === "forecast.tonight") {
+      const [f] = await forecastWeek(realToday, 1);
+      if (!f || f.closed) return { kind: "empty", reason: `Fermé aujourd'hui${f?.notes.length ? ` (${f.notes.join(", ")})` : ""}` };
+      const now = (await getDays(realToday, realToday))[0].s;
+      const midiNow = serviceOf(now, "midi").covers, soirNow = serviceOf(now, "soir").covers;
+      const h = Number(new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+      const items: Array<{ label: string; value?: string; tone?: "bad" | "warn" | "good" }> = [];
+      if (f.soir.covers) items.push({ label: "Prévu ce soir", value: `${f.soir.covers} couverts (${f.soir.low}–${f.soir.high})` });
+      if (h >= 16 && f.soir.covers) items.push({ label: "Déjà servis ce soir", value: `${soirNow} couverts`, tone: soirNow >= f.soir.low ? "good" : undefined });
+      if (f.midi.covers) items.push({ label: h < 16 ? "Prévu ce midi" : "Ce midi", value: h < 16 ? `${f.midi.covers} couverts · ${midiNow} déjà servis` : `${midiNow} servis pour ${f.midi.covers} prévus`, tone: h >= 16 ? (midiNow >= f.midi.low ? "good" : "warn") : undefined });
+      if (f.notes.length || f.weather) items.push({ label: "À savoir", value: [f.weather ? `${f.weather.label}, ${f.weather.tmax}°` : "", ...f.notes].filter(Boolean).join(" · ") });
+      return { kind: "list", items };
+    }
+    // Vue téléphone : ce qui demande une action.
+    if (key === "alerts.today") {
+      const items: Array<{ label: string; value?: string; tone?: "bad" | "warn" | "good" }> = [];
+      const y = shift(realToday, -1);
+      try {
+        const [{ s: yd }] = await getDays(y, y);
+        if (yd.orders) { const { getClosures } = await import("../connectors/zelty"); const z = await getClosures(y, y); if (!z[y]) items.push({ label: "Caisse d'hier non clôturée", value: `${Math.round(yd.ca).toLocaleString("fr-FR")} € sans Z`, tone: "bad" }); }
+      } catch { /* caisse indisponible : on passe */ }
+      const { listClosures } = await import("../closures");
+      for (const c of await listClosures()) if (c.to >= realToday && c.from <= shift(realToday, 14)) items.push({ label: c.label || "Fermeture", value: `du ${frShort(c.from)} au ${frShort(c.to)}`, tone: "warn" });
+      for (const c of await kvGet<Array<{ name: string; end: string; notice?: string; status?: string }>>("contracts", [])) {
+        if (!c.end || /résili/i.test(c.status ?? "") && c.status !== "à résilier") continue;
+        const months = Number(((c.notice ?? "").match(/(\d+)\s*mois/) ?? [])[1] ?? 0), dd = Number(((c.notice ?? "").match(/(\d+)\s*jours?/) ?? [])[1] ?? 0);
+        const d = new Date(c.end + "T12:00:00Z"); d.setUTCMonth(d.getUTCMonth() - months); d.setUTCDate(d.getUTCDate() - dd);
+        const limit = d.toISOString().slice(0, 10);
+        if (limit >= realToday && limit <= shift(realToday, 30)) items.push({ label: `Contrat ${c.name}`, value: `à résilier avant le ${frShort(limit)}`, tone: "warn" });
+      }
+      if (connected.sheet()) {
+        try {
+          const lines = (await readInvoiceLines()).sort((a, b) => a.date.localeCompare(b.date));
+          const last = new Map<string, number>(); const hikes: string[] = [];
+          for (const l of lines) { const k = `${l.supplier}|${l.product}`; const p = last.get(k); if (p && l.date >= shift(realToday, -7) && l.unitPrice >= p * 1.05) hikes.push(`${l.product} +${Math.round(((l.unitPrice - p) / p) * 100)} %`); last.set(k, l.unitPrice); }
+          if (hikes.length) items.push({ label: `${hikes.length} hausse${hikes.length > 1 ? "s" : ""} de prix cette semaine`, value: hikes.slice(0, 2).join(", "), tone: "warn" });
+        } catch { /* factures indisponibles */ }
+      }
+      return items.length ? { kind: "list", items } : { kind: "list", items: [{ label: "Rien à signaler", tone: "good" }] };
+    }
     if (key === "forecast.week" || key === "forecast.tomorrow") {
       const days = await forecastWeek(undefined, key === "forecast.week" ? 7 : 1);
       const icon = (l?: string) => (!l ? "" : /pluie|averse|orage|bruine/.test(l) ? "☂ " : /soleil|peu nuageux/.test(l) ? "☀ " : "☁ ");
@@ -393,6 +429,13 @@ async function getSourceInner(source: string, opts: { fresh?: boolean; days?: nu
           note: "Chaque prévision faite la veille est comparée au réel ; le calcul corrige ensuite ses écarts habituels (28 derniers jours).",
         };
       }
+    }
+    if (key === "fiches.ratios") {
+      const o = await fichesOverview();
+      const rows = Object.keys(o.fiches).filter((d) => o.fiches[d].lines.length).map((d) => ({ d, c: o.calcs[d], st: o.stats.list.find((x) => x.dish === d) })).sort((a, b) => b.c.ratioIn - a.c.ratioIn);
+      if (!rows.length) return { kind: "empty", reason: "Aucune fiche technique encore : elles se remplissent dans Recettes & fiches." };
+      const pc = (r: number) => `${(r * 100).toFixed(1).replace(".", ",")} %`;
+      return { kind: "list", items: rows.map(({ d, c, st }) => ({ label: `${d}${c.missing.length ? " (prix manquant)" : ""}`, value: `${pc(c.ratioIn)} · marge ${c.marginIn.toFixed(2).replace(".", ",")} €${st ? ` · ${st.qty} vendus / 30 j` : ""}`, tone: c.ratioIn > 0.28 ? "bad" as const : c.missing.length ? "warn" as const : "good" as const })) };
     }
     if (key === "weather.forecast") {
       const days = await getForecast(7);
@@ -474,6 +517,9 @@ forecast.metrics : prévisions de demain pour 8 chiffres (couverts, CA, commande
 forecast.items : articles attendus sur les 7 prochains jours (?n=15) comparés aux 7 derniers jours (table)
 forecast.hours : couverts prévus heure par heure le prochain jour ouvert (series)
 forecast.ca7 : CA prévu jour par jour sur 7 jours, avec le même jour N-1 (series)
+fiches.ratios : ratio matière et marge par plat, d'après les fiches techniques (list)
+forecast.tonight : service de ce soir et de ce midi, prévu contre déjà servi (list)
+alerts.today : ce qui demande une action (caisse non clôturée, fermetures, contrats, hausses de prix) (list)
 forecast.reliability : fiabilité de chaque prévision (écart moyen, jours comparés, correctif) (table)
 sales.heatmap?weeks=8&m=covers : affluence moyenne jours × heures (m = covers, orders ou ca) (heatmap)
 sales.modes.weekly?weeks=12 : CA sur place et à emporter semaine par semaine (series à 2 courbes)

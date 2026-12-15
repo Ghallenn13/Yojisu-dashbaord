@@ -70,6 +70,7 @@ export const MODULES: ModuleDef[] = [
       b("c1", "chart", "Dépenses par fournisseur (3 mois)", 0, 4, 6, 5, { source: "purchases.bySupplier", chart: "donut" }),
       b("l1", "list", "Hausses de prix récentes", 6, 4, 6, 5, { source: "purchases.priceChanges" }),
       b("s1", "supplier-compare", "Comparer mes fournisseurs", 0, 9, 12, 7),
+      b("m1", "list", "Ratio matière des plats", 0, 16, 12, 6, { source: "fiches.ratios" }),
     ],
   },
   {
@@ -88,9 +89,9 @@ export const MODULES: ModuleDef[] = [
     defaultBlocks: [b("t1", "tickets", "Retrouver un ticket client", 0, 0, 12, 10)],
   },
   {
-    id: "recettes", label: "Carnet de recettes", group: "outils",
-    topics: "recettes enregistrées, fiches techniques, quantités, cocktails, thés",
-    defaultBlocks: [b("r1", "recipes", "Carnet de recettes", 0, 0, 12, 12)],
+    id: "recettes", label: "Recettes & fiches", group: "outils",
+    topics: "fiches techniques, coût matière, ratio matière, marge par plat, grammages, recettes enregistrées, sous-recettes, sauces, cocktails, thés",
+    defaultBlocks: [b("f1", "fiches", "Fiches techniques", 0, 0, 12, 14), b("r1", "recipes", "Carnet de recettes", 0, 14, 12, 12)],
   },
   {
     id: "boutique", label: "Boutique & étiquettes", group: "outils",

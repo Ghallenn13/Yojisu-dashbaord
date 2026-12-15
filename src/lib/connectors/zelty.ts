@@ -471,7 +471,7 @@ export type Ticket = {
   payments: Array<{ method: string; amount: number }>;
 };
 
-function toTicket(o: Json, methods: Record<string, string>): Ticket {
+export function toTicket(o: Json, methods: Record<string, string>): Ticket {
   const ttc = num((o.price as Json)?.final_amount_inc_tax) / 100;
   const groups = new Map<string, TicketLine>();
   const perRate = new Map<number, [number, number]>();
@@ -551,4 +551,11 @@ export async function auditDays(days = 120): Promise<{ checked: number; fixed: s
   }
   if (fixed.length) await getDays(fixed[fixed.length - 1], fixed[0]).catch(() => {});
   return { checked, fixed };
+}
+
+/** Résumés par jour d'une liste de commandes Zelty (sert aux tests et aux recalculs). */
+export function summarize(orders: Array<Record<string, unknown>>): Record<string, DaySummary> {
+  const days = new Map<string, DaySummary>();
+  for (const o of orders) addOrder(days, o);
+  return Object.fromEntries([...days.entries()].map(([d, s]) => [d, round(s)]));
 }
