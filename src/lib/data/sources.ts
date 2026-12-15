@@ -2,7 +2,7 @@
 // Une source renvoie toujours l'un des formats ci-dessous ; si un service
 // n'est pas encore connecté, elle renvoie "empty" avec la raison (jamais de faux chiffres).
 import { connected } from "../env";
-import { dataChecks, getDays, sumDays, parisToday, forgetToday, getCategories, getCatalog, categoryOfItem, normalize, CATEGORY_LABEL, type Category, type DaySummary } from "../connectors/zelty";
+import { dataChecks, parisHour, getDays, sumDays, parisToday, forgetToday, getCategories, getCatalog, categoryOfItem, normalize, CATEGORY_LABEL, type Category, type DaySummary } from "../connectors/zelty";
 import { getForecast } from "../connectors/weather";
 import { readInvoiceLines, readInvoiceTotals } from "../connectors/google";
 import { kvGet, kvSet } from "../store";
@@ -177,7 +177,7 @@ async function getSourceInner(source: string, opts: { fresh?: boolean; days?: nu
           if (today === realToday && field !== "avg") {
             // Journée en cours : on compare à l'an dernier à la même heure, l'objectif reste la journée entière.
             if (modes) return { ...base, goal };
-            const h = Number(new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+            const h = parisHour();
             const arr = field === "covers" ? prev.hoursCovers : field === "orders" ? prev.hours : prev.hoursCa;
             const sameHour = Math.round((arr ?? []).slice(0, h + 1).reduce((a, b) => a + b, 0));
             return { ...base, ref: { label: `N-1 à ${h}h`, value: sameHour }, goal, pace: ref.value > 0 ? sameHour / ref.value : undefined };
@@ -316,7 +316,7 @@ async function getSourceInner(source: string, opts: { fresh?: boolean; days?: nu
       if (!f || f.closed) return { kind: "empty", reason: `Fermé aujourd'hui${f?.notes.length ? ` (${f.notes.join(", ")})` : ""}` };
       const now = (await getDays(realToday, realToday))[0].s;
       const midiNow = serviceOf(now, "midi").covers, soirNow = serviceOf(now, "soir").covers;
-      const h = Number(new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+      const h = parisHour();
       const items: Array<{ label: string; value?: string; tone?: "bad" | "warn" | "good" }> = [];
       if (f.soir.covers) items.push({ label: "Prévu ce soir", value: `${f.soir.covers} couverts (${f.soir.low}–${f.soir.high})` });
       if (h >= 16 && f.soir.covers) items.push({ label: "Déjà servis ce soir", value: `${soirNow} couverts`, tone: soirNow >= f.soir.low ? "good" : undefined });

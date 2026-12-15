@@ -1,7 +1,7 @@
 // Contrôles des calculs du Hub : chaque cas a une réponse connue d'avance.
 // Lancés avant chaque mise en ligne : si l'un échoue, la mise en ligne est bloquée.
 import { describe, expect, it } from "vitest";
-import { summarize, sumDays, toTicket } from "@/lib/connectors/zelty";
+import { parisHour, summarize, sumDays, toTicket } from "@/lib/connectors/zelty";
 import { computeFiche, latestPrices, type Fiche } from "@/lib/fiches";
 import { salePrice, labelKey } from "@/lib/labels";
 import { monthGoal } from "@/lib/goals";
@@ -141,5 +141,13 @@ describe("Calendrier des prévisions", () => {
     expect(m.ca).toBe(30);
     expect(m.takeaway).toBe(30);
     expect(m.avg).toBe(30);
+  });
+});
+
+describe("Heure de Paris", () => {
+  it("donne un nombre de 0 à 23, hiver comme été", () => {
+    expect(parisHour(new Date("2026-12-15T17:07:00Z"))).toBe(18);
+    expect(parisHour(new Date("2026-07-15T17:07:00Z"))).toBe(19);
+    expect(parisHour(new Date("2026-12-15T23:30:00Z"))).toBe(0);
   });
 });

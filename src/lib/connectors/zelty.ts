@@ -159,6 +159,8 @@ const round = (d: DaySummary): DaySummary => ({
   payments: Object.fromEntries(Object.entries(d.payments).map(([k, v]) => [k, Math.round(v * 100) / 100])),
 });
 
+/** Heure de Paris (0-23). Le format français écrit « 18 h » : on lit le chiffre en format numérique. */
+export const parisHour = (d = new Date()) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" }).format(d));
 export const parisToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
 const frDay = (iso: string) => iso.split("-").reverse().join("/");
 const addDays = (iso: string, n: number) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
