@@ -56,7 +56,14 @@ export default function DataBlock({ block, onLoading }: { block: Block; onLoadin
 
   if (!block.source) return <Empty reason="Aucune source choisie" />;
   if (!data) return null;
-  return <DataView block={block} data={data} />;
+  if (!data.warning) return <DataView block={block} data={data} />;
+  // Chiffre pas sûr : on le dit, en clair, au-dessus du bloc.
+  return (
+    <div className="flex flex-col h-full gap-1">
+      <p role="status" title={data.warning} className="text-[11px] leading-snug text-[#E6C77E] bg-[#2a2416] rounded px-2 py-1 line-clamp-2">{data.warning}</p>
+      <div className="flex-1 min-h-0"><DataView block={block} data={data} /></div>
+    </div>
+  );
 }
 
 function DataView({ block, data }: { block: Block; data: DataResult }) {

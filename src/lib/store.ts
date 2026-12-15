@@ -48,6 +48,18 @@ export async function kvSet<T>(key: string, value: T): Promise<void> {
   await fs.writeFile(FILE, JSON.stringify(all, null, 2));
 }
 
+/** Supprime une entrée. */
+export async function kvDelete(key: string): Promise<void> {
+  if (connected.supabase()) {
+    const { error } = await sb().from("kv").delete().eq("key", key);
+    if (error) throw new Error(`Supabase : ${error.message}`);
+    return;
+  }
+  const all = await readFile();
+  delete all[key];
+  await fs.writeFile(FILE, JSON.stringify(all, null, 2));
+}
+
 /** Liste les entrées dont la clé commence par un préfixe. */
 export async function kvList<T>(prefix: string): Promise<Array<{ key: string; value: T }>> {
   if (connected.supabase()) {

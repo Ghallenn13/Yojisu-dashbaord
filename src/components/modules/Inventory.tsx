@@ -56,14 +56,35 @@ export default function Inventory() {
     setMsg("Inventaire enregistré.");
     load();
   }
-  async function exportXlsx() {
-    const r = await fetch("/api/inventory/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines }) });
+  async function exportXlsx(ls = lines, day = new Date().toISOString().slice(0, 10)) {
+    const r = await fetch("/api/inventory/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: ls }) });
     const blob = await r.blob();
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `Inventaire_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.download = `Inventaire_${day}.xlsx`;
     a.click();
   }
+  // Inventaire rempli hors du hub (Excel) → enregistré pour le ressortir plus tard.
+  const filledRef = useRef<HTMLInputElement>(null);
+  const [filledDate, setFilledDate] = useState(new Date().toISOString().slice(0, 10));
+  async function importFilled(f: File) {
+    const fd = new FormData(); fd.append("file", f); fd.append("date", filledDate);
+    const r = await fetch("/api/inventory/import", { method: "POST", body: fd });
+    const j = await r.json();
+    setMsg(r.ok ? `Inventaire du ${filledDate.split("-").reverse().join("/")} enregistré (${j.inventory.lines.length} produits).` : j.error ?? "Import impossible");
+    if (r.ok) load();
+  }
+  function reopen(h: Inv) {
+    setSel(h.suppliers.length ? h.suppliers : sel);
+    setQty(Object.fromEntries(h.lines.map((l) => [`${l.supplier}|${l.product}`, String(l.qty).replace(".", ",")])));
+    setMsg(`Quantités de l'inventaire du ${new Date(h.date).toLocaleDateString("fr-FR")} reprises dans le tableau.`);
+  }
+  async function removeInv(h: Inv) {
+    if (!confirmDel || confirmDel !== h.date) { setConfirmDel(h.date); return; }
+    await fetch(`/api/inventory?date=${encodeURIComponent(h.date)}`, { method: "DELETE" });
+    setConfirmDel(null); load();
+  }
+  const [confirmDel, setConfirmDel] = useState<string | null>(null);
   async function addProduct() {
     await sendJson("/api/inventory", "POST", { addProduct: np });
     setAdding(false);
@@ -142,7 +163,7 @@ export default function Inventory() {
         <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 bg-[#e9e6dd] border-b border-[#d4d0c4] text-xs">
           <span className="font-semibold">Inventaire du {new Date().toLocaleDateString("fr-FR")}</span>
           <span className="text-[#5c5a52]">· saisis les quantités directement dans les cases jaunes</span>
-          <button onClick={exportXlsx} className="ml-auto rounded-md border border-[#c9c4b6] bg-white px-3 min-h-8">Télécharger en Excel</button>
+          <button onClick={() => exportXlsx()} className="ml-auto rounded-md border border-[#c9c4b6] bg-white px-3 min-h-8">Télécharger en Excel</button>
         </div>
         <div className="overflow-auto max-h-[60vh]">
           <table className="sheet w-full min-w-[760px] text-sm">
@@ -195,15 +216,30 @@ export default function Inventory() {
       )}
       {msg && <div className="text-xs text-[var(--green)]">{msg}</div>}
 
-      {data.history.length > 0 && (
-        <div className="flex flex-wrap gap-4 text-sm items-center">
-          <span className="font-semibold">Inventaires précédents</span>
-          {data.history.map((h) => (
-            <span key={h.date} className="text-muted">{new Date(h.date).toLocaleDateString("fr-FR")} · {h.suppliers.join(", ")} · {eur(h.lines.reduce((s, l) => s + l.qty * l.unitPrice, 0))}</span>
-          ))}
-          <button className={btnLine} onClick={() => setMsg("La comparaison détaillée arrive dans la prochaine version.")}>Comparer deux inventaires</button>
+      <section className="rounded-xl border border-line p-4 flex flex-col gap-3" aria-labelledby="inv-saved">
+        <h3 id="inv-saved" className="text-sm font-semibold">Inventaires enregistrés</h3>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="flex flex-col gap-1 text-xs text-muted">Date de l&apos;inventaire
+            <input type="date" value={filledDate} onChange={(e) => setFilledDate(e.target.value)} className={input} />
+          </label>
+          <input ref={filledRef} type="file" accept=".xlsx" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) importFilled(f); e.target.value = ""; }} />
+          <button onClick={() => filledRef.current?.click()} className={btnGold}>Déposer un inventaire rempli (Excel)</button>
+          <span className="text-xs text-muted">Télécharge le tableau, remplis-le, puis redépose-le ici pour le garder.</span>
         </div>
-      )}
+        {data.history.length === 0 ? <p className="text-xs text-muted">Aucun inventaire enregistré pour l&apos;instant.</p> : (
+          <ul className="flex flex-col">
+            {data.history.map((h) => (
+              <li key={h.date} className="flex flex-wrap items-center gap-2 py-2 border-t border-line text-sm">
+                <span className="font-medium min-w-28">{new Date(h.date).toLocaleDateString("fr-FR")}</span>
+                <span className="text-muted flex-1 min-w-48">{h.lines.length} produits · {eur(h.lines.reduce((s, l) => s + l.qty * l.unitPrice, 0))} HT{h.file ? ` · ${h.file}` : ""}</span>
+                <button className={btnLine} onClick={() => exportXlsx(h.lines, h.date.slice(0, 10))}>Télécharger</button>
+                <button className={btnLine} onClick={() => reopen(h)}>Reprendre</button>
+                <button className="text-xs text-muted hover:text-[var(--red)] min-h-11 px-2" onClick={() => removeInv(h)}>{confirmDel === h.date ? "Confirmer la suppression" : "Supprimer"}</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

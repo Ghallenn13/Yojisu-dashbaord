@@ -14,6 +14,7 @@ export async function GET(req: Request) {
   const mod = getModule(page);
   if (!mod) return NextResponse.json({ error: "Page inconnue" }, { status: 404 });
   let saved = await kvGet<Block[] | null>(`layout:${user.id}:${page}`, null);
+  if (!saved && page === "agenda") saved = await mergeAgenda(user.id);
   if (saved) saved = await migrate(user.id, page, saved, mod.defaultBlocks);
   return NextResponse.json({ blocks: saved ?? mod.defaultBlocks });
 }
@@ -81,4 +82,21 @@ function findSpot(blocks: Block[], w: number, h: number): { x: number; y: number
   const taken = (x: number, y: number) => blocks.some((b) => x < b.layout.x + b.layout.w && x + w > b.layout.x && y < b.layout.y + b.layout.h && y + h > b.layout.y);
   for (let y = 0; y < 200; y++) for (let x = 0; x + w <= 12; x++) if (!taken(x, y)) return { x, y };
   return { x: 0, y: 200 };
+}
+
+/** Agenda = anciennes pages Calendrier + Contrats : on reprend les blocs tels que Raphaël les avait réglés,
+ *  ceux des contrats placés sous ceux du calendrier. */
+async function mergeAgenda(userId: string): Promise<Block[] | null> {
+  const [cal, con] = await Promise.all([kvGet<Block[] | null>(`layout:${userId}:calendrier`, null), kvGet<Block[] | null>(`layout:${userId}:contrats`, null)]);
+  if (!cal && !con) return null;
+  const calBlocks = cal ?? (getModule("agenda")!.defaultBlocks.filter((b) => b.type === "calendar"));
+  const conBlocks = con ?? (getModule("agenda")!.defaultBlocks.filter((b) => b.type === "contracts"));
+  const bottom = Math.max(0, ...calBlocks.map((b) => b.layout.y + b.layout.h));
+  const ids = new Set(calBlocks.map((b) => b.id));
+  const merged = [
+    ...calBlocks,
+    ...conBlocks.map((b) => ({ ...b, id: ids.has(b.id) ? `c_${b.id}` : b.id, layout: { ...b.layout, y: b.layout.y + bottom }, mobile: b.mobile?.order !== undefined ? { ...b.mobile, order: b.mobile.order + 100 } : b.mobile })),
+  ];
+  await kvSet(`layout:${userId}:agenda`, merged);
+  return merged;
 }

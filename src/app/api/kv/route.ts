@@ -6,7 +6,6 @@ import { kvGet, kvSet } from "@/lib/store";
 const ALLOWED: Record<string, { write: Array<"admin" | "direction" | "comptable"> }> = {
   contracts: { write: ["admin", "direction"] },
   recipes: { write: ["admin", "direction"] },
-  "chef:ideas": { write: ["admin", "direction"] },
   "studio:presets": { write: ["admin", "direction"] },
 };
 

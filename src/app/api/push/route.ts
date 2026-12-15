@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getUser } from "@/lib/session";
 import { ALERT_LABELS, listSubs, notifyOne, publicKey, saveSubs, type AlertType, type Sub } from "@/lib/push";
 
-const DEFAULT_PREFS: Record<AlertType, boolean> = { prix: true, veille: true, contrats: true, caisse: true };
+const DEFAULT_PREFS: Record<AlertType, boolean> = { prix: true, hebdo: true, contrats: true, caisse: true };
 
 /** Clé publique + réglages de cet appareil (?endpoint=). */
 export async function GET(req: Request) {

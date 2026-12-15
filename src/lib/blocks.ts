@@ -12,14 +12,12 @@ export type BlockType =
   // Blocs « outils » propres à un module :
   | "inventory"
   | "calendar"
-  | "chef"
   | "studio"
   | "invoice-drop"
   | "supplier-compare"
   | "contracts"
   | "recipes"
   | "labels"
-  | "veille"
   | "settings"
   | "accounting" // export comptable mensuel
   | "tickets"; // duplicata de tickets clients
@@ -43,7 +41,7 @@ export type Block = {
 };
 
 export const TOOL_BLOCKS: BlockType[] = [
-  "inventory", "calendar", "chef", "studio", "invoice-drop", "supplier-compare", "contracts", "recipes", "labels", "veille", "settings", "accounting",
+  "inventory", "calendar", "studio", "invoice-drop", "supplier-compare", "contracts", "recipes", "labels", "settings", "accounting", "tickets",
 ];
 
 /** Sources dont la période se règle sur le bloc (sélecteur 1 j / 7 j / 30 j). */

@@ -10,7 +10,7 @@ import { kvGet, kvSet } from "@/lib/store";
 import { findTickets } from "@/lib/connectors/zelty";
 import { listClosures, saveClosures } from "@/lib/closures";
 import type { Block } from "@/lib/blocks";
-import { labelsFromInvoice } from "@/lib/labels";
+import { labelsFromInvoice, searchLabels, type Label } from "@/lib/labels";
 
 export const maxDuration = 300;
 
@@ -73,6 +73,11 @@ const TOOLS: Anthropic.Tool[] = [
     input_schema: { type: "object", properties: { supplier: { type: "string", description: "fournisseur, ex. JFC" }, invoice: { type: "string", description: "numéro de facture, si précisé" } }, required: ["supplier"] },
   },
   {
+    name: "labels_from_library",
+    description: "Refait des étiquettes déjà faites, en les retrouvant par leur nom dans la bibliothèque (ex. « fais-moi l'étiquette pour le curry en bloc moyen hanabi »). Une recherche par produit. Si plusieurs étiquettes correspondent, demande laquelle. Le tableau s'affiche dans l'onglet boutique.",
+    input_schema: { type: "object", properties: { products: { type: "array", items: { type: "string" }, description: "un produit par élément, dans les mots de l'utilisateur" }, quantity: { type: "number", description: "nombre d'exemplaires de chaque étiquette, 1 par défaut" } }, required: ["products"] },
+  },
+  {
     name: "set_closure",
     description: "Enregistre (ou retire) une fermeture exceptionnelle ou des congés du restaurant, dates incluses. Les projections du mois, objectifs et prévisions en tiennent compte. « on ferme le 19 au soir » = premier jour fermé le 20.",
     input_schema: { type: "object", properties: { from: { type: "string", description: "premier jour fermé AAAA-MM-JJ" }, to: { type: "string", description: "dernier jour fermé AAAA-MM-JJ" }, label: { type: "string" }, remove: { type: "boolean", description: "true pour supprimer la fermeture qui couvre ces dates" } }, required: ["from"] },
@@ -109,6 +114,8 @@ Règles :
 1. Adapte ta réponse à la page actuelle.
 2. Si la demande porte clairement sur un autre module, appelle d'abord navigate vers ce module, puis continue la discussion (les blocs ajoutés vont sur la nouvelle page).
 3. Chiffres : uniquement via query_data ; ne déduis jamais un chiffre d'un autre (les commandes à emporter n'ont pas de couverts, par exemple) : cherche la source qui le donne. Si une source répond "empty", dis-le simplement, n'invente rien.
+3 ter. Un chiffre faux n'a aucun intérêt. Chaque chiffre que tu donnes précise sa période exacte (dates) et d'où il vient (caisse Zelty, factures, prévision). Si le résultat d'une source contient "warning", tu le dis clairement avant le chiffre (ex. « attention : la journée du 14/12 n'est pas encore clôturée, chiffre provisoire »). Une prévision est toujours présentée comme une estimation, jamais comme un chiffre réel.
+4 bis. Les blocs sont personnalisés par Raphaël : ne les ajoute, modifie ou supprime que s'il le demande explicitement.
 3 bis. Analyses de ventes : tu as accès à tout l'historique Zelty, années passées comprises. Pour toute question sur des articles, des familles (whisky, saké, vaisselle…), un mode de vente (boutique / à emporter = mode=emporter), un CA ou une comparaison avec l'an dernier, utilise sales.items et sales.compare (quantités ET CA). Ne réponds jamais « impossible » sans les avoir essayées. Si une catégorie a changé de nom d'une année sur l'autre (ex. « ustensiles » regroupé dans « vaisselle »), regroupe les deux dans le même groupe ; consulte sales.tags pour les noms de catégories Zelty (#Nom). Le premier chargement d'une période ancienne peut prendre une minute : c'est normal. Donne les chiffres, l'écart en % et, en une phrase, comment tu as filtré.
 4. Pour créer ou modifier l'affichage, utilise add_block / update_block / remove_block. Les blocs de la page actuelle sont listés ci-dessous avec leur id.
 5. Sources disponibles :
@@ -167,6 +174,28 @@ ${(blocks ?? []).map((b) => `- ${b.id} | ${b.type}${b.chart ? `/${b.chart}` : ""
         } catch (e) {
           out = e instanceof Error ? e.message : "échec";
         }
+      } else if (u.name === "labels_from_library") {
+        const asked = ((input.products as unknown as string[]) ?? []).map(String).filter(Boolean);
+        const copies = Math.max(1, Math.min(30, Number(input.quantity) || 1));
+        const found: Label[] = [], missing: string[] = [], ambiguous: string[] = [];
+        for (const q of asked) {
+          const r = await searchLabels(q, 5);
+          if (!r.length) { missing.push(q); continue; }
+          const top = r.filter((x) => x.score === r[0].score);
+          if (top.length > 1 && r[0].score < 1) { ambiguous.push(`${q} : ${top.map((x) => [x.nom, x.sous1, x.marque, x.contenance ? `${x.contenance}${x.unite}` : ""].filter(Boolean).join(" ")).join(" / ")}`); continue; }
+          const { score: _s, savedAt: _a, ...l } = r[0];
+          for (let i = 0; i < copies; i++) found.push({ ...l, boutique: true });
+        }
+        if (found.length) {
+          await kvSet("labels:draft", { title: `Étiquettes refaites · ${asked.join(", ")}`, createdAt: new Date().toISOString(), labels: found });
+          if (currentPage !== "boutique" && visible.some((m) => m.id === "boutique")) { currentPage = "boutique"; actions.push({ type: "navigate", page: "boutique" }); }
+          actions.push({ type: "refresh", target: "labels" });
+        }
+        out = [
+          found.length ? `${found.length} étiquette(s) prête(s) : ${[...new Set(found.map((l) => `${l.nom} ${l.sous1} (${l.prix} €)`))].join(", ")}. L'utilisateur vérifie le prix puis clique « Télécharger les étiquettes ».` : "",
+          ambiguous.length ? `Plusieurs étiquettes possibles, demander laquelle : ${ambiguous.join(" ; ")}` : "",
+          missing.length ? `Jamais faite(s), introuvable(s) dans la bibliothèque : ${missing.join(", ")} (proposer de la préparer depuis la facture du fournisseur).` : "",
+        ].filter(Boolean).join("\n");
       } else if (u.name === "set_closure") {
         const from = String(input.from ?? ""), to = String(input.to || input.from || "");
         const list = await listClosures();

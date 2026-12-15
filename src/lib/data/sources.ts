@@ -2,15 +2,17 @@
 // Une source renvoie toujours l'un des formats ci-dessous ; si un service
 // n'est pas encore connecté, elle renvoie "empty" avec la raison (jamais de faux chiffres).
 import { connected } from "../env";
-import { getDays, sumDays, parisToday, forgetToday, getCategories, getCatalog, categoryOfItem, normalize, CATEGORY_LABEL, type Category, type DaySummary } from "../connectors/zelty";
+import { dataChecks, getDays, sumDays, parisToday, forgetToday, getCategories, getCatalog, categoryOfItem, normalize, CATEGORY_LABEL, type Category, type DaySummary } from "../connectors/zelty";
 import { getForecast } from "../connectors/weather";
 import { readInvoiceLines, readInvoiceTotals } from "../connectors/google";
-import { kvGet } from "../store";
+import { kvGet, kvSet } from "../store";
 import { frShort, categoryOf } from "../notes";
 import { closedChecker } from "../closures";
+import { corrections, METRICS, predictDays, type DayPrediction, type Metric } from "../predict";
 import { forecastWeek, forecastAccuracy, serviceOf } from "../forecast";
 
-export type DataResult =
+export type DataResult = DataBody & { warning?: string };
+type DataBody =
   | {
       kind: "kpi"; value: number; unit: string; hint?: string;
       ref?: { label: string; value: number }; // même période l'an dernier (mêmes jours de la semaine)
@@ -97,7 +99,16 @@ async function salesQuery(params: URLSearchParams): Promise<DataResult> {
   return { kind: "series", points, unit: item ? "ventes" : "€" };
 }
 
+/** Calcule une source ; si une journée utilisée n'est pas sûre (écart avec le Z, pas encore clôturée…), le résultat le dit. */
 export async function getSource(source: string, opts: { fresh?: boolean; days?: number; date?: string; by?: string } = {}): Promise<DataResult> {
+  const checks = new Set<string>();
+  const res = await dataChecks.run(checks, () => getSourceInner(source, opts));
+  if (!checks.size || res.kind === "empty") return res;
+  const list = [...checks];
+  return { ...res, warning: `Données à vérifier : ${list.slice(0, 3).join(" ; ")}${list.length > 3 ? ` (+${list.length - 3})` : ""}` };
+}
+
+async function getSourceInner(source: string, opts: { fresh?: boolean; days?: number; date?: string; by?: string } = {}): Promise<DataResult> {
   // Jour affiché (flèches de l'accueil) : jamais dans le futur.
   const realToday = parisToday();
   const viewDay = opts.date && /^\d{4}-\d{2}-\d{2}$/.test(opts.date) && opts.date < realToday ? opts.date : realToday;
@@ -333,6 +344,56 @@ export async function getSource(source: string, opts: { fresh?: boolean; days?: 
         note: mape !== null ? `Écart moyen : ${mape} % (couverts de la journée)` : undefined,
       };
     }
+    if (key.startsWith("forecast.") && ["forecast.metrics", "forecast.items", "forecast.hours", "forecast.ca7", "forecast.reliability"].includes(key)) {
+      // Prévisions multiples, gardées 30 min (même calcul pour tous les blocs de la page).
+      type Cached = { at: number; day: string; data: DayPrediction[] };
+      let cached = await kvGet<Cached | null>("pred:cache", null);
+      if (!cached || cached.day !== realToday || Date.now() - cached.at > 30 * 60_000 || opts.fresh) {
+        cached = { at: Date.now(), day: realToday, data: await predictDays(shift(realToday, 1), 7) };
+        await kvSet("pred:cache", cached);
+      }
+      const week = cached.data;
+      const tomorrow = week[0];
+      const corr = await corrections();
+      const fmt = (m: Metric, v: number) => METRICS[m].unit === "€" ? `${Math.round(v).toLocaleString("fr-FR")} €` : String(Math.round(v));
+      const reliab = (m: Metric) => corr.error[m] === null ? "en apprentissage" : `± ${Math.round((corr.error[m] as number) * 100)} % (${corr.samples[m]} j)`;
+      if (key === "forecast.metrics") {
+        if (tomorrow.closed) return { kind: "empty", reason: `Demain : fermé (${tomorrow.notes.join(", ")})` };
+        return {
+          kind: "table", columns: ["Demain", "Prévu", "Fiabilité"],
+          rows: (Object.keys(METRICS) as Metric[]).map((m) => ({ cells: [METRICS[m].label, fmt(m, tomorrow.values[m]), reliab(m)], tone: corr.error[m] !== null && (corr.error[m] as number) > 0.25 ? "warn" as const : undefined })),
+          note: `${dayLabel(tomorrow.date)}${tomorrow.notes.length ? ` · ${tomorrow.notes.join(" · ")}` : ""}. Estimations, pas des chiffres réels.`,
+        };
+      }
+      if (key === "forecast.items") {
+        const tot = new Map<string, number>();
+        for (const d of week) for (const [n, q] of Object.entries(d.items)) tot.set(n, (tot.get(n) ?? 0) + q);
+        const last7 = sumDays(await getDays(shift(realToday, -7), shift(realToday, -1)));
+        const n = Number(new URLSearchParams(query ?? "").get("n")) || 15;
+        const rows = [...tot.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([name, q]) => {
+          const was = last7.items[name]?.[0] ?? 0;
+          return { cells: [name, String(Math.round(q)), String(was), was ? `${q >= was ? "+" : ""}${Math.round(((q - was) / was) * 100)} %` : "—"] };
+        });
+        return rows.length ? { kind: "table", columns: ["Article", "Prévu 7 j", "7 derniers j", "Écart"], rows, note: "Quantités estimées d'après les mêmes jours des semaines passées et les couverts prévus." } : { kind: "empty", reason: "Pas assez d'historique" };
+      }
+      if (key === "forecast.hours") {
+        const day = week.find((d) => !d.closed);
+        if (!day) return { kind: "empty", reason: "Fermé les 7 prochains jours" };
+        const pts = day.hours.map((v, h) => ({ label: `${h}h`, value: Math.round(v) })).filter((p, h) => day.hours.slice(h).some((x) => x > 0) && day.hours.slice(0, h + 1).some((x) => x > 0));
+        return { kind: "series", unit: "couverts", points: pts, legend: [`Couverts prévus · ${dayLabel(day.date)}`, ""] };
+      }
+      if (key === "forecast.ca7") {
+        const ly = await getDays(shift(week[0].date, -364), shift(week[week.length - 1].date, -364));
+        return { kind: "series", unit: "€", legend: ["Prévu", "Même jour N-1"], points: week.map((d, i) => ({ label: dayLabel(d.date), value: Math.round(d.values.ca), compare: Math.round(ly[i]?.s.ca ?? 0) })) };
+      }
+      if (key === "forecast.reliability") {
+        return {
+          kind: "table", columns: ["Chiffre", "Écart moyen", "Jours comparés", "Correctif appliqué"],
+          rows: (Object.keys(METRICS) as Metric[]).map((m) => ({ cells: [METRICS[m].label, corr.error[m] === null ? "—" : `${Math.round((corr.error[m] as number) * 100)} %`, String(corr.samples[m]), corr.factor[m] === 1 ? (corr.samples[m] < 7 ? "dès 7 jours" : "aucun") : `${corr.factor[m] > 1 ? "+" : ""}${Math.round((corr.factor[m] - 1) * 100)} %` ] })),
+          note: "Chaque prévision faite la veille est comparée au réel ; le calcul corrige ensuite ses écarts habituels (28 derniers jours).",
+        };
+      }
+    }
     if (key === "weather.forecast") {
       const days = await getForecast(7);
       return { kind: "list", items: days.map((d) => ({ label: new Date(d.date).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric" }), value: `${d.label} · ${d.tmax}° · pluie ${d.rain}%`, tone: d.rain >= 60 ? "warn" : undefined })) };
@@ -409,6 +470,11 @@ sales.tags : noms des catégories Zelty du catalogue, à utiliser avec # (list)
 forecast.week : prévision de fréquentation des 7 prochains jours, couverts midi / soir avec fourchette et CA attendu (table)
 forecast.tomorrow : prévision de demain (table)
 forecast.accuracy : prévu (la veille) contre réel sur 14 jours (table)
+forecast.metrics : prévisions de demain pour 8 chiffres (couverts, CA, commandes, ticket moyen, emporter, boissons, desserts, boutique) avec leur fiabilité (table)
+forecast.items : articles attendus sur les 7 prochains jours (?n=15) comparés aux 7 derniers jours (table)
+forecast.hours : couverts prévus heure par heure le prochain jour ouvert (series)
+forecast.ca7 : CA prévu jour par jour sur 7 jours, avec le même jour N-1 (series)
+forecast.reliability : fiabilité de chaque prévision (écart moyen, jours comparés, correctif) (table)
 sales.heatmap?weeks=8&m=covers : affluence moyenne jours × heures (m = covers, orders ou ca) (heatmap)
 sales.modes.weekly?weeks=12 : CA sur place et à emporter semaine par semaine (series à 2 courbes)
 → sales.daily7 et sales.daily30 comparent aussi à l'an dernier (2e courbe) ; les chiffres du jour et du mois (sales.today.*, sales.month.*) donnent l'an dernier, l'objectif (= l'an dernier) et, pour le mois, la projection de fin de mois

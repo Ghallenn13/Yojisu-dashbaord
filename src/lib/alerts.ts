@@ -1,9 +1,9 @@
-// Alertes du matin : hausses de prix, contrats, caisse non clôturée, veille.
+// Alertes du matin : hausses de prix, contrats, caisse non clôturée, bilan du lundi.
 import { readInvoiceLines } from "./connectors/google";
 import { getDays, getClosures, parisToday } from "./connectors/zelty";
 import { kvGet, kvSet } from "./store";
 import { listSubs, notify } from "./push";
-import { runVeille } from "./veille";
+import { forecastAccuracy } from "./forecast";
 import { connected } from "./env";
 
 const shift = (iso: string, n: number) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -12,7 +12,7 @@ const fr = (iso: string) => iso.split("-").reverse().join("/");
 /** Nouvelles lignes de factures dont le prix a monté par rapport à l'achat précédent. */
 export async function priceAlerts(): Promise<string> {
   if (!connected.sheet()) return "feuille non connectée";
-  const subs = (await listSubs()).filter((s) => s.prefs?.prix);
+  const subs = (await listSubs()).filter((s) => s.prefs?.prix !== false);
   if (!subs.length) return "personne d'abonné";
   const minThreshold = Math.min(...subs.map((s) => s.threshold || 5));
   const seen = await kvGet<string>("alerts:prices:seen", shift(parisToday(), -7));
@@ -60,7 +60,7 @@ export async function contractAlerts(): Promise<string> {
     const inDays = Math.round((Date.parse(limit) - Date.parse(today)) / 86400000);
     const key = `alerts:contract:${c.id}:${c.end}`;
     if (inDays <= 30 && inDays >= -3 && !(await kvGet<boolean>(key, false))) {
-      await notify("contrats", `Contrat : ${c.name}`, `À résilier avant le ${fr(limit)} (fin le ${fr(c.end)}${c.notice ? `, préavis ${c.notice}` : ""}).`, "/contrats");
+      await notify("contrats", `Contrat : ${c.name}`, `À résilier avant le ${fr(limit)} (fin le ${fr(c.end)}${c.notice ? `, préavis ${c.notice}` : ""}).`, "/agenda");
       await kvSet(key, true);
       out.push(c.name);
     }
@@ -80,12 +80,40 @@ export async function closureAlert(): Promise<string> {
   return "alerte envoyée";
 }
 
-/** Veille du matin, puis notification avec l'essentiel. */
-export async function veilleAlert(): Promise<string> {
-  if (!connected.claude()) return "clé Claude absente";
-  const subs = (await listSubs()).filter((s) => s.prefs?.veille);
+/** Lundi matin : bilan de la semaine écoulée (lundi → dimanche) face à la même semaine N-1. */
+export async function weeklyAlert(force = false): Promise<string> {
+  if (!connected.zelty()) return "Zelty non connecté";
+  const today = parisToday();
+  const dow = new Date(today + "T12:00:00Z").getUTCDay(); // 1 = lundi
+  if (dow !== 1 && !force) return "pas lundi";
+  const subs = (await listSubs()).filter((s) => s.prefs?.hebdo !== false);
   if (!subs.length) return "personne d'abonné";
-  const d = await runVeille();
-  await notify("veille", `Veille du jour · ${d.items.length} actualité${d.items.length > 1 ? "s" : ""}`, d.essentiel.slice(0, 180), "/veille");
-  return `${d.items.length} actualités`;
+  const from = shift(today, -7), to = shift(today, -1);
+  const [cur, ly, prev4] = await Promise.all([getDays(from, to), getDays(shift(from, -364), shift(to, -364)), getDays(shift(from, -28), shift(from, -1))]);
+  const sum = (l: typeof cur) => l.reduce((a, d) => a + d.s.ca, 0);
+  const ca = sum(cur), caLy = sum(ly);
+  if (!ca) return "semaine fermée";
+  const eur = (n: number) => Math.round(n).toLocaleString("fr-FR") + " €";
+  const dayName = (d: string) => new Date(d + "T12:00:00Z").toLocaleDateString("fr-FR", { weekday: "long", timeZone: "UTC" });
+  const open = cur.filter((d) => d.s.orders > 0).sort((a, b) => b.s.ca - a.s.ca);
+  const best = open[0], worst = open[open.length - 1];
+  // Plats : quantités de la semaine contre la moyenne des 4 semaines d'avant (au moins 10 ventes).
+  const qty = (l: typeof cur) => { const m = new Map<string, number>(); for (const d of l) for (const [k, [q]] of Object.entries(d.s.items)) m.set(k, (m.get(k) ?? 0) + q); return m; };
+  const qNow = qty(cur), qBefore = qty(prev4);
+  const moves = [...qNow.entries()].map(([k, q]) => ({ k, q, base: (qBefore.get(k) ?? 0) / 4 })).filter((x) => x.base >= 10 || x.q >= 10).map((x) => ({ ...x, pct: x.base ? (x.q - x.base) / x.base : 1 }));
+  const up = moves.filter((x) => x.pct >= 0.25).sort((a, b) => b.pct - a.pct).slice(0, 2);
+  const down = moves.filter((x) => x.pct <= -0.25).sort((a, b) => a.pct - b.pct).slice(0, 2);
+  const acc = (await forecastAccuracy(7).catch(() => [])).filter((r) => r.actual > 0);
+  const err = acc.length ? Math.round((acc.reduce((a, r) => a + Math.abs(r.predicted - r.actual) / r.actual, 0) / acc.length) * 100) : null;
+  const pct = caLy ? Math.round(((ca - caLy) / caLy) * 100) : null;
+  const lines = [
+    `CA ${eur(ca)}${pct !== null ? ` (${pct >= 0 ? "+" : ""}${pct} % vs N-1)` : ""}`,
+    best && worst && best !== worst ? `Meilleur jour : ${dayName(best.day)} ${eur(best.s.ca)} · plus faible : ${dayName(worst.day)} ${eur(worst.s.ca)}` : "",
+    up.length ? `En hausse : ${up.map((x) => `${x.k} (+${Math.round(x.pct * 100)} %)`).join(", ")}` : "",
+    down.length ? `En baisse : ${down.map((x) => `${x.k} (${Math.round(x.pct * 100)} %)`).join(", ")}` : "",
+    err !== null ? `Prévision des couverts : ${err} % d'écart moyen` : "",
+  ].filter(Boolean);
+  await notify("hebdo", `Bilan de la semaine du ${fr(from).slice(0, 5)} au ${fr(to).slice(0, 5)}`, lines.join("\n"), "/ventes");
+  await kvSet(`weekly:${from}`, { from, to, lines });
+  return lines.join(" | ");
 }

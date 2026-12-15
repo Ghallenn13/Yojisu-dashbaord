@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 import { getUser } from "@/lib/session";
 import { connected } from "@/lib/env";
 import { readInvoiceLines, readInvoiceTotals } from "@/lib/connectors/google";
-import { kvGet, kvSet, kvList } from "@/lib/store";
+import { kvDelete, kvGet, kvSet, kvList } from "@/lib/store";
 
 export type InvProduct = { product: string; supplier: string; unit: string; unitPrice: number; priceDate: string; source: string };
-export type Inventory = { date: string; suppliers: string[]; author: string; lines: Array<InvProduct & { qty: number }> };
+export type Inventory = { date: string; suppliers: string[]; author: string; lines: Array<InvProduct & { qty: number }>; file?: string };
 
 /** Produits simples, avec le dernier prix connu, par fournisseur. */
 export async function GET() {
@@ -37,7 +37,7 @@ export async function GET() {
     const known = new Set(suppliers.map((x) => x.toLowerCase()));
     otherSuppliers = [...totals.entries()].filter(([n]) => !known.has(n.toLowerCase())).sort((a, b) => b[1] - a[1]).map(([n]) => n);
   }
-  const history = (await kvList<Inventory>("inventory:20")).map((h) => h.value).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10);
+  const history = (await kvList<Inventory>("inventory:20")).map((h) => h.value).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 40);
   return NextResponse.json({ products, suppliers, otherSuppliers, history, warning });
 }
 
@@ -66,4 +66,14 @@ export async function POST(req: Request) {
   const inv: Inventory = { date: new Date().toISOString(), suppliers: body.suppliers ?? [], author: user.id, lines: body.lines ?? [] };
   await kvSet(`inventory:${inv.date}`, inv);
   return NextResponse.json({ ok: true, date: inv.date });
+}
+
+/** Supprime un inventaire enregistré (?date=). */
+export async function DELETE(req: Request) {
+  const user = await getUser();
+  if (!user) return NextResponse.json({ error: "Non connecté" }, { status: 401 });
+  const date = new URL(req.url).searchParams.get("date");
+  if (!date || !date.startsWith("20")) return NextResponse.json({ error: "Date manquante" }, { status: 400 });
+  await kvDelete(`inventory:${date}`);
+  return NextResponse.json({ ok: true });
 }

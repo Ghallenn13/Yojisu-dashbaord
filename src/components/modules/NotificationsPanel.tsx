@@ -85,7 +85,7 @@ export default function NotificationsPanel() {
         <p className="text-xs text-ink-2">{ios && !standalone ? "Sur iPhone : ajoute d'abord l'app à l'écran d'accueil (Safari › Partager › « Sur l'écran d'accueil »), ouvre-la depuis l'icône, puis reviens ici." : "Ce navigateur ne gère pas les notifications."}</p>
       ) : !d ? (
         <div className="flex flex-col gap-2 items-start">
-          <p className="text-xs text-ink-2">Chaque matin vers 6 h, le Hub vérifie les hausses de prix, la veille, les contrats et la clôture de caisse, et t&apos;envoie une notification s&apos;il y a quelque chose.</p>
+          <p className="text-xs text-ink-2">Chaque matin vers 6 h, le Hub vérifie les hausses de prix, les contrats et la clôture de caisse, et t&apos;envoie une notification s&apos;il y a quelque chose. Le lundi, tu reçois aussi le bilan de la semaine.</p>
           <button className={btnGold} disabled={busy || !info} onClick={enable}>{busy ? "Activation…" : "Activer sur cet appareil"}</button>
         </div>
       ) : (
@@ -93,7 +93,7 @@ export default function NotificationsPanel() {
           {Object.entries(info!.labels).map(([k, label]) => (
             <label key={k} className="flex items-center justify-between gap-3 py-1 text-sm min-h-11">
               <span>{label}</span>
-              <input type="checkbox" className="size-5 accent-[var(--gold)]" checked={!!d.prefs[k]} onChange={(e) => update({ prefs: { ...d.prefs, [k]: e.target.checked } })} />
+              <input type="checkbox" className="size-5 accent-[var(--gold)]" checked={d.prefs[k] !== false} onChange={(e) => update({ prefs: { ...d.prefs, [k]: e.target.checked } })} />
             </label>
           ))}
           <label className="flex items-center justify-between gap-3 py-1 text-sm min-h-11">

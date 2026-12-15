@@ -49,6 +49,20 @@ export const MODULES: ModuleDef[] = [
     ],
   },
   {
+    id: "previsions", label: "Prévisions", group: "pilotage",
+    topics: "prévisions, demain, semaine prochaine, couverts prévus, CA prévu, articles à prévoir, heures de rush, fiabilité des prévisions",
+    defaultBlocks: [
+      b("p1", "list", "Demain : ce qui est prévu", 0, 0, 5, 7, { source: "forecast.metrics" }),
+      b("p2", "list", "Fréquentation · 7 jours", 5, 0, 7, 7, { source: "forecast.week" }),
+      b("p3", "chart", "CA prévu · 7 jours, avec N-1", 0, 7, 7, 5, { source: "forecast.ca7", chart: "bars" }),
+      b("p4", "chart", "Heures de rush · prochain service", 7, 7, 5, 5, { source: "forecast.hours", chart: "bars" }),
+      b("p5", "list", "Articles attendus · 7 jours", 0, 12, 7, 8, { source: "forecast.items?n=15" }),
+      b("p6", "kpi", "CA du mois · projection", 7, 12, 5, 2, { source: "sales.month.ca" }),
+      b("p7", "list", "Fiabilité des prévisions", 7, 14, 5, 6, { source: "forecast.reliability" }),
+      b("p8", "list", "Prévu contre réel · couverts", 0, 20, 7, 5, { source: "forecast.accuracy" }),
+    ],
+  },
+  {
     id: "achats", label: "Achats & marges", group: "pilotage",
     topics: "factures, bons de livraison, fournisseurs, prix d'achat, hausses de prix, Metro, Promocash, comparaison fournisseurs",
     defaultBlocks: [
@@ -59,29 +73,19 @@ export const MODULES: ModuleDef[] = [
     ],
   },
   {
-    id: "stocks", label: "Stocks & inventaire", group: "pilotage",
-    topics: "stock, inventaire, quantités en réserve, produits par fournisseur, valeur du stock",
+    id: "stocks", label: "Inventaire", group: "pilotage",
+    topics: "inventaire, quantités en réserve, produits par fournisseur, valeur du stock, inventaires enregistrés",
     defaultBlocks: [b("i1", "inventory", "Inventaire par fournisseur", 0, 0, 12, 12)],
   },
   {
-    id: "contrats", label: "Contrats & alertes", group: "pilotage",
-    topics: "contrats, engagements, résiliation, échéances, préavis, abonnements, JDC, Lightspeed, PayGreen",
-    defaultBlocks: [b("t1", "contracts", "Contrats", 0, 0, 12, 9)],
-  },
-  {
-    id: "calendrier", label: "Calendrier", group: "pilotage",
-    topics: "dates, rendez-vous, notes partagées, vacances, jours fériés, événements, rappels",
-    defaultBlocks: [b("a1", "calendar", "Calendrier partagé", 0, 0, 12, 15)],
+    id: "agenda", label: "Agenda", group: "pilotage",
+    topics: "calendrier, notes partagées, rendez-vous, événements, rappels, contrats, engagements, résiliation, échéances, préavis, abonnements, JDC, Lightspeed, PayGreen",
+    defaultBlocks: [b("a1", "calendar", "Calendrier partagé", 0, 0, 12, 15), b("t1", "contracts", "Contrats", 0, 15, 12, 9)],
   },
   {
     id: "tickets", label: "Tickets clients", group: "outils",
     topics: "retrouver le ticket d'un client, duplicata, facture, note de frais, ticket détaillé ou sans détail, à partir de la date et du montant",
     defaultBlocks: [b("t1", "tickets", "Retrouver un ticket client", 0, 0, 12, 10)],
-  },
-  {
-    id: "chef", label: "Chef IA", group: "outils",
-    topics: "créer une recette, un plat, un cocktail, un dessert, idées de plat du jour",
-    defaultBlocks: [b("f1", "chef", "Chef IA", 0, 0, 12, 12)],
   },
   {
     id: "recettes", label: "Carnet de recettes", group: "outils",
@@ -97,11 +101,6 @@ export const MODULES: ModuleDef[] = [
     id: "studio", label: "Studio photo", group: "outils",
     topics: "photos produits, vaisselle, détourage, fond, fiche produit pour le site, import depuis un lien fournisseur",
     defaultBlocks: [b("p1", "studio", "Studio photo", 0, 0, 12, 12)],
-  },
-  {
-    id: "veille", label: "Veille", group: "outils",
-    topics: "actualités, tendances, réglementation, concurrence, événements à Aix",
-    defaultBlocks: [b("v1", "veille", "Veille du jour", 0, 0, 12, 10)],
   },
   {
     id: "parametres", label: "Paramètres", group: "systeme",

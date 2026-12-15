@@ -128,3 +128,39 @@ Réponds avec un tableau JSON : [{"nom":"","sous1":"","sous2":"","marque":"","co
   await kvSet("labels:draft", draft);
   return draft;
 }
+
+// ---------- bibliothèque des étiquettes déjà faites ----------
+export type LibraryLabel = Label & { savedAt: string };
+const normTxt = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9.,%]+/g, " ").trim();
+export const labelKey = (l: Pick<Label, "nom" | "sous1" | "sous2" | "marque" | "contenance">) => normTxt(`${l.nom}|${l.sous1}|${l.sous2}|${l.marque}|${l.contenance ?? ""}`);
+
+/** Ajoute (ou met à jour) les étiquettes téléchargées dans la bibliothèque, et garde la trace du tirage. */
+export async function rememberLabels(draft: LabelDraft): Promise<void> {
+  const { kvGet } = await import("./store");
+  const lib = await kvGet<Record<string, LibraryLabel>>("labels:library", {});
+  const now = new Date().toISOString();
+  const kept = draft.labels.filter((l) => l.boutique);
+  for (const l of kept) lib[labelKey(l)] = { ...l, savedAt: now };
+  await kvSet("labels:library", lib);
+  const hist = await kvGet<Array<{ title: string; at: string; count: number; labels: Label[] }>>("labels:history", []);
+  await kvSet("labels:history", [{ title: draft.title, at: now, count: kept.length, labels: kept }, ...hist].slice(0, 40));
+}
+
+const STOP = new Set(["en", "le", "la", "les", "de", "du", "des", "pour", "l", "d", "un", "une", "et", "etiquette", "etiquettes", "fais", "moi"]);
+/** Cherche dans la bibliothèque : « curry en bloc moyen hanabi » → meilleures correspondances. */
+export async function searchLabels(query: string, limit = 8): Promise<Array<LibraryLabel & { score: number }>> {
+  const { kvGet } = await import("./store");
+  const lib = Object.values(await kvGet<Record<string, LibraryLabel>>("labels:library", {}));
+  const words = normTxt(query).split(" ").filter((w) => w && !STOP.has(w));
+  if (!words.length) return lib.sort((a, b) => b.savedAt.localeCompare(a.savedAt)).slice(0, limit).map((l) => ({ ...l, score: 0 }));
+  return lib
+    .map((l) => {
+      const hay = normTxt(`${l.nom} ${l.sous1} ${l.sous2} ${l.marque} ${l.contenance ?? ""}${l.contenance ? l.unite : ""}`);
+      const toks = new Set(hay.split(" "));
+      const score = words.reduce((s, w) => s + (toks.has(w) ? 1 : hay.includes(w) ? 0.6 : 0), 0) / words.length;
+      return { ...l, score };
+    })
+    .filter((l) => l.score >= 0.5)
+    .sort((a, b) => b.score - a.score || b.savedAt.localeCompare(a.savedAt))
+    .slice(0, limit);
+}

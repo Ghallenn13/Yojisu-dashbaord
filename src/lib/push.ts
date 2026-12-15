@@ -2,10 +2,10 @@
 import webpush, { type PushSubscription } from "web-push";
 import { kvGet, kvSet } from "./store";
 
-export type AlertType = "prix" | "veille" | "contrats" | "caisse";
+export type AlertType = "prix" | "hebdo" | "contrats" | "caisse";
 export const ALERT_LABELS: Record<AlertType, string> = {
   prix: "Hausses de prix fournisseurs",
-  veille: "Veille du matin",
+  hebdo: "Bilan de la semaine (lundi matin)",
   contrats: "Contrats à résilier bientôt",
   caisse: "Caisse non clôturée",
 };
@@ -31,7 +31,7 @@ export async function notify(type: AlertType, title: string, body: string, url =
   const dead: string[] = [];
   let sent = 0;
   for (const s of subs) {
-    if (!s.prefs?.[type] || (filter && !filter(s))) continue;
+    if (s.prefs?.[type] === false || (filter && !filter(s))) continue;
     try {
       await webpush.sendNotification({ endpoint: s.endpoint, keys: s.keys }, JSON.stringify({ title, body, url, tag: type }), { TTL: 86400 });
       sent++;

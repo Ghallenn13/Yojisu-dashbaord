@@ -66,6 +66,20 @@ export default function LabelsTool() {
 
   const kept = draft?.labels.filter((l) => l.boutique) ?? [];
 
+  // Bibliothèque des étiquettes déjà faites.
+  type Lib = Label & { savedAt: string };
+  const [q, setQ] = useState("");
+  const [lib, setLib] = useState<{ results: Lib[]; history: Array<{ title: string; at: string; count: number; labels: Label[] }>; total: number } | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => { fetch(`/api/labels/library?q=${encodeURIComponent(q)}`).then((r) => r.json()).then(setLib).catch(() => {}); }, 250);
+    return () => clearTimeout(t);
+  }, [q, hub.refreshKey.labels]);
+  function addFromLib(ls: Label[], title?: string) {
+    const clean = ls.map(({ ...l }) => { const x = l as Label & { savedAt?: string; score?: number }; delete x.savedAt; delete x.score; return { ...x, boutique: true }; });
+    if (!draft || title) update({ title: title ?? "Étiquettes refaites", createdAt: new Date().toISOString(), labels: clean });
+    else update({ ...draft, labels: [...draft.labels, ...clean] });
+  }
+
   // Enregistre les dernières modifications avant de télécharger le fichier.
   async function download() {
     if (!draft) return;
@@ -103,6 +117,36 @@ export default function LabelsTool() {
         <input ref={ref} type="file" accept="application/pdf,image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) { const fd = new FormData(); fd.append("file", f); run(fd, "file"); } e.target.value = ""; }} />
       </div>
       {err && <div className="text-xs text-[var(--red)]">{err}</div>}
+
+      <details className="rounded-xl border border-line p-4" open={!!q}>
+        <summary className="cursor-pointer text-sm font-semibold">Étiquettes déjà faites{lib ? ` (${lib.total})` : ""}</summary>
+        <div className="flex flex-col gap-3 mt-3">
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Chercher : curry bloc moyen hanabi, saké, bol…" aria-label="Chercher une étiquette déjà faite" className="rounded-lg bg-bg border border-line-2 px-3 min-h-11 text-sm text-ink" />
+          {lib && lib.total === 0 && <p className="text-xs text-muted">Vide pour l&apos;instant : chaque étiquette téléchargée y sera gardée. Ensuite, demande au chat « fais-moi l&apos;étiquette du curry en bloc moyen Hanabi ».</p>}
+          {lib && lib.results.length > 0 && (
+            <ul className="flex flex-col">
+              {lib.results.map((l, i) => (
+                <li key={i} className="flex flex-wrap items-center gap-2 py-1.5 border-t border-line text-sm">
+                  <span className="flex-1 min-w-56"><b>{l.nom}</b> {l.sous1} {l.marque && <span className="text-muted">· {l.marque}</span>} {l.contenance ? <span className="text-muted">· {l.contenance} {l.unite}</span> : null}</span>
+                  <span className="text-muted text-xs">{eur(l.prix)} · {new Date(l.savedAt).toLocaleDateString("fr-FR")}</span>
+                  <button onClick={() => addFromLib([l])} className="rounded-lg border border-line-2 px-3 min-h-10 text-sm text-ink-2 hover:text-ink">Ajouter</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {lib && !q && lib.history.length > 0 && (
+            <div className="flex flex-col gap-1">
+              <span className="text-xs text-muted">Derniers tirages</span>
+              {lib.history.map((h) => (
+                <div key={h.at} className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="flex-1 min-w-56">{h.title} <span className="text-muted">· {new Date(h.at).toLocaleDateString("fr-FR")} · {h.count} étiquettes</span></span>
+                  <button onClick={() => addFromLib(h.labels, h.title)} className="rounded-lg border border-line-2 px-3 min-h-10 text-sm text-ink-2 hover:text-ink">Reprendre</button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </details>
 
       {draft && (
         <>

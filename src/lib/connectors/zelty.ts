@@ -3,8 +3,10 @@
 // - Les journées terminées ne changent plus : leur résumé est gardé dans le stockage (kv) et
 //   n'est téléchargé qu'une fois. Seule la journée en cours est relue (cache de 2 minutes).
 // - Montants Zelty en centimes ; heures prises telles quelles dans created_at (heure de Paris).
+import { AsyncLocalStorage } from "node:async_hooks";
+import { after } from "next/server";
 import { env } from "../env";
-import { kvGet, kvGetMany, kvSet } from "../store";
+import { kvDelete, kvGet, kvGetMany, kvSet } from "../store";
 
 type Json = Record<string, unknown>;
 
@@ -22,7 +24,12 @@ export type DaySummary = {
   caHT: number; // CA hors taxes
   taxes: Record<string, [number, number]>; // taux TVA (ex. "10") -> [base HT €, TVA €]
   payments: Record<string, number>; // mode de règlement (CB, Espèces, Ticket resto…) -> montant €
+  check?: string; // donnée pas sûre (écart avec la clôture Z, journée pas encore clôturée…)
 };
+
+// Avertissements de fiabilité relevés pendant le calcul d'une source (voir getSource).
+export const dataChecks = new AsyncLocalStorage<Set<string>>();
+const flag = (msg: string) => dataChecks.getStore()?.add(msg);
 
 const emptyDay = (): DaySummary => ({ ca: 0, orders: 0, covers: 0, hours: Array(24).fill(0), hoursCa: Array(24).fill(0), hoursCovers: Array(24).fill(0), items: {}, itemsByMode: {}, modes: {}, caHT: 0, taxes: {}, payments: {} });
 const num = (v: unknown): number => (typeof v === "number" ? v : typeof v === "string" ? Number(v) || 0 : 0);
@@ -153,6 +160,7 @@ const round = (d: DaySummary): DaySummary => ({
 });
 
 export const parisToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
+const frDay = (iso: string) => iso.split("-").reverse().join("/");
 const addDays = (iso: string, n: number) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 // Journées terminées déjà lues par ce serveur (elles ne changent plus).
 const dayMem = new Map<string, DaySummary>();
@@ -186,6 +194,19 @@ async function sharedToday(day: string): Promise<DaySummary> {
   const fresh = (x: Shared | null) => !!x && x.day === day && Date.now() - x.at < todayMaxAge;
   const shared = await kvGet<Shared | null>("zelty:today", null);
   if (fresh(shared)) { todayCache = shared; return shared!.value; }
+  // Affichage immédiat : le dernier chiffre connu (moins de 15 min) est rendu tout de suite,
+  // la caisse est relue en arrière-plan. « Actualiser » (todayMaxAge court) attend, lui, le chiffre frais.
+  if (shared && shared.day === day && todayMaxAge >= 120_000 && Date.now() - shared.at < 15 * 60_000) {
+    todayCache = shared;
+    const refresh = () => refreshToday(day).catch(() => {});
+    try { after(refresh); } catch { void refresh(); }
+    return shared.value;
+  }
+  return refreshToday(day);
+}
+
+async function refreshToday(day: string): Promise<DaySummary> {
+  type Shared = { day: string; at: number; value: DaySummary };
   // Un autre serveur est déjà en train de lire la caisse : on attend son résultat (20 s max).
   const lock = await kvGet<number>("zelty:today:lock", 0);
   if (Date.now() - lock < 25_000) {
@@ -233,7 +254,7 @@ export async function getDays(from: string, to: string): Promise<Array<{ day: st
   const saved = await kvGetMany<DaySummary>(notInMem.map(dayKey));
   for (const d of past) {
     const v = dayMem.get(d) ?? saved[dayKey(d)];
-    if (v) { result.set(d, v); dayMem.set(d, v); } else missing.push(d);
+    if (v) { result.set(d, v); dayMem.set(d, v); if (v.check) flag(`${frDay(d)} : ${v.check}`); } else missing.push(d);
   }
 
   // Un seul téléchargement à la fois (plusieurs blocs se chargent en parallèle) :
@@ -253,6 +274,7 @@ export async function getDays(from: string, to: string): Promise<Array<{ day: st
     if (missing.length) await kvSet("zelty:sync", Date.now());
   }
 
+  let noz: Json[] | undefined;
   // Télécharge les jours manquants par fenêtres de 31 jours max, puis les garde.
   for (let i = 0; i < missing.length; ) {
     const start = missing[i];
@@ -261,8 +283,32 @@ export async function getDays(from: string, to: string): Promise<Array<{ day: st
     i++;
     const days = new Map<string, DaySummary>();
     for (const o of await listOrders({ from: start, to: end })) addOrder(days, o);
+    // Contrôle : chaque journée doit retomber sur sa clôture Z (à 1 € près) avant d'être gardée pour de bon.
+    const closures = await getClosures(start, end).catch(() => null);
+    const recent = addDays(todayIso, -3);
     for (let d = start; d <= end; d = addDays(d, 1)) {
+      if (!closures) { const s = round(days.get(d) ?? emptyDay()); s.check = "clôtures Z illisibles, chiffre non vérifié"; flag(`${frDay(d)} : ${s.check}`); result.set(d, s); continue; }
+      const zc = closures[d];
+      if (!zc && d >= recent) {
+        // Journée pas encore clôturée : on ajoute les tickets fermés hors Z, sans la garder en mémoire.
+        noz ??= await listOrders({ noz: "1" });
+        const seen = new Set<string>();
+        for (const o of noz) { const id = String(o.id ?? ""); if (String(o.created_at ?? "").slice(0, 10) === d && !seen.has(id)) { seen.add(id); addOrder(days, o); } }
+        const s = round(days.get(d) ?? emptyDay());
+        result.set(d, s);
+        if (s.orders) { s.check = "journée pas encore clôturée (Z), chiffre provisoire"; flag(`${frDay(d)} : ${s.check}`); continue; }
+        dayMem.set(d, s); // jour fermé : rien à attendre
+        await kvSet(dayKey(d), s);
+        continue;
+      }
       const s = round(days.get(d) ?? emptyDay());
+      if (zc && Math.abs(s.ca - zc.ttc) > 1) {
+        s.check = `écart de ${(s.ca - zc.ttc).toFixed(2).replace(".", ",")} € avec la clôture Z (${zc.ttc.toFixed(2).replace(".", ",")} €)`;
+        flag(`${frDay(d)} : ${s.check}`);
+        result.set(d, s);
+        continue; // pas gardée : relue la prochaine fois
+      }
+      if (!zc && s.orders > 0) { s.check = "ventes sans clôture Z ce jour-là"; flag(`${frDay(d)} : ${s.check}`); }
       result.set(d, s);
       dayMem.set(d, s);
       await kvSet(dayKey(d), s);
@@ -478,4 +524,31 @@ export async function findTickets(day: string, amount: number): Promise<{ exact:
   if (exact.length) return { exact: true, tickets: exact.map((o) => toTicket(o, methods)) };
   const near = orders.filter((o) => Math.abs(total(o) - cents) <= 200).sort((a, b) => Math.abs(total(a) - cents) - Math.abs(total(b) - cents)).slice(0, 5);
   return { exact: false, tickets: near.map((o) => toTicket(o, methods)) };
+}
+
+/** Vérifie les journées déjà gardées contre les clôtures Z (tâche du matin) ; efface celles qui ne collent pas. */
+export async function auditDays(days = 120): Promise<{ checked: number; fixed: string[] }> {
+  const todayIso = parisToday();
+  const fixed: string[] = [];
+  let checked = 0;
+  for (let end = addDays(todayIso, -1); end > addDays(todayIso, -days); end = addDays(end, -31)) {
+    const start = addDays(end, -30);
+    const closures = await getClosures(start, end);
+    const list: string[] = [];
+    for (let d = start; d <= end; d = addDays(d, 1)) list.push(d);
+    const saved = await kvGetMany<DaySummary>(list.map(dayKey));
+    for (const d of list) {
+      const s = saved[dayKey(d)];
+      if (!s) continue;
+      checked++;
+      const zc = closures[d];
+      if ((zc && Math.abs(s.ca - zc.ttc) > 1) || (!zc && s.orders === 0 && d >= addDays(todayIso, -3))) {
+        await kvDelete(dayKey(d));
+        dayMem.delete(d);
+        fixed.push(d);
+      }
+    }
+  }
+  if (fixed.length) await getDays(fixed[fixed.length - 1], fixed[0]).catch(() => {});
+  return { checked, fixed };
 }
