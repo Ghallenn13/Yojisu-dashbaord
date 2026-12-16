@@ -20,7 +20,7 @@ export type ChatAction =
   | { type: "add_block"; page: string; block: Omit<Block, "id" | "layout"> & { w?: number; h?: number } }
   | { type: "update_block"; page: string; id: string; patch: Partial<Block> }
   | { type: "remove_block"; page: string; id: string }
-  | { type: "refresh"; target: "calendar" | "studio" | "labels" | "tickets" | "closures" };
+  | { type: "refresh"; target: "calendar" | "studio" | "labels" | "tickets" | "closures" | "incidents" };
 
 const TOOLS: Anthropic.Tool[] = [
   {
@@ -71,6 +71,11 @@ const TOOLS: Anthropic.Tool[] = [
     name: "make_labels",
     description: "Prépare les étiquettes boutique à partir d'une facture fournisseur déjà traitée (historique des prix du Drive) : la plus récente du fournisseur, ou un numéro de facture précis. Affiche ensuite le tableau dans l'onglet boutique.",
     input_schema: { type: "object", properties: { supplier: { type: "string", description: "fournisseur, ex. JFC" }, invoice: { type: "string", description: "numéro de facture, si précisé" } }, required: ["supplier"] },
+  },
+  {
+    name: "add_incident",
+    description: "Note un incident qui a perturbé un service (pas de gaz, panne, rupture de produit, coupure, équipe réduite…). Les chiffres réels sont gardés ; le Hub estime l'incidence et en tient compte dans les prévisions. « hier midi pas de gaz, pas de yakiniku don » = service midi d'hier, plats indisponibles [yakiniku don]. Sans plat cité, c'est tout le service qui est touché.",
+    input_schema: { type: "object", properties: { date: { type: "string", description: "AAAA-MM-JJ" }, service: { type: "string", enum: ["midi", "soir", "jour"] }, type: { type: "string", enum: ["panne", "rupture", "equipe", "meteo", "exterieur", "autre"] }, text: { type: "string", description: "ce qui s'est passé, court" }, dishes: { type: "array", items: { type: "string" }, description: "plats indisponibles, dans les mots de l'utilisateur" }, lost_covers: { type: "number" }, lost_ca: { type: "number" } }, required: ["date", "service", "text"] },
   },
   {
     name: "labels_from_library",
@@ -174,6 +179,15 @@ ${(blocks ?? []).map((b) => `- ${b.id} | ${b.type}${b.chart ? `/${b.chart}` : ""
         } catch (e) {
           out = e instanceof Error ? e.message : "échec";
         }
+      } else if (u.name === "add_incident") {
+        try {
+          const { matchDishes, upsertIncident } = await import("@/lib/incidentsStore");
+          const { found, unknown } = await matchDishes(((input.dishes as unknown as string[]) ?? []).map(String));
+          const manual = input.lost_covers !== undefined || input.lost_ca !== undefined ? { covers: input.lost_covers === undefined ? undefined : Number(input.lost_covers), ca: input.lost_ca === undefined ? undefined : Number(input.lost_ca) } : undefined;
+          const inc = await upsertIncident({ date: String(input.date), service: String(input.service) as "midi" | "soir" | "jour", type: String(input.type ?? "autre") as "autre", text: String(input.text), dishes: found, manual }, user.id);
+          actions.push({ type: "refresh", target: "incidents" }, { type: "refresh", target: "calendar" });
+          out = `Incident noté (${inc.date}, ${inc.service}) : ${inc.text}${found.length ? ` ; indisponible : ${found.join(", ")}` : " ; tout le service"}. Incidence estimée : ${inc.impact?.detail ?? "à calculer"}. Il apparaît dans l'Agenda et les prévisions en tiennent compte.${unknown.length ? ` Plat introuvable dans la caisse : ${unknown.join(", ")} (demander le nom exact).` : ""}`;
+        } catch (e) { out = e instanceof Error ? e.message : "échec"; }
       } else if (u.name === "labels_from_library") {
         const asked = ((input.products as unknown as string[]) ?? []).map(String).filter(Boolean);
         const copies = Math.max(1, Math.min(30, Number(input.quantity) || 1));

@@ -8,6 +8,7 @@ import { readInvoiceLines, readInvoiceTotals } from "../connectors/google";
 import { kvGet, kvSet } from "../store";
 import { frShort, categoryOf } from "../notes";
 import { closedChecker } from "../closures";
+import { incidentsOn, incidentsWithImpact } from "../incidents";
 import { monthGoal } from "../goals";
 import { fichesOverview } from "../fichesData";
 import { corrections, METRICS, predictDays, type DayPrediction, type Metric } from "../predict";
@@ -374,10 +375,16 @@ async function getSourceInner(source: string, opts: { fresh?: boolean; days?: nu
       if (!rows.length) return { kind: "empty", reason: "Les prévisions sont enregistrées à partir d'aujourd'hui : la comparaison apparaîtra dès demain." };
       const err = rows.filter((r) => r.actual > 0).map((r) => Math.abs(r.predicted - r.actual) / r.actual);
       const mape = err.length ? Math.round((err.reduce((a, b) => a + b, 0) / err.length) * 100) : null;
+      // « Réel » = chiffre réel ; l'écart se mesure sur réel + incidence quand un incident a été noté.
+      const inc = await incidentsOn(rows.map((r) => r.date));
       return {
         kind: "table", columns: ["Jour", "Prévu", "Réel", "Écart"],
-        rows: rows.map((r) => ({ cells: [dayLabel(r.date), String(r.predicted), String(r.actual), r.actual ? `${r.predicted >= r.actual ? "+" : ""}${Math.round(((r.predicted - r.actual) / r.actual) * 100)} %` : "—"] })),
-        note: mape !== null ? `Écart moyen : ${mape} % (couverts de la journée)` : undefined,
+        rows: rows.map((r) => {
+          const li = inc.get(r.date) ?? [];
+          const lost = li.reduce((a, i) => a + (i.impact?.covers ?? 0), 0);
+          return { cells: [`${dayLabel(r.date)}${li.length ? ` · ${li.map((i) => i.text).join(", ")}` : ""}`, String(r.predicted), lost ? `${r.actual - lost} (+${lost} incident)` : String(r.actual), r.actual ? `${r.predicted >= r.actual ? "+" : ""}${Math.round(((r.predicted - r.actual) / r.actual) * 100)} %` : "—"], tone: li.length ? "muted" as const : undefined };
+        }),
+        note: mape !== null ? `Écart moyen : ${mape} % (couverts de la journée ; les jours avec incident comptent avec leur incidence)` : undefined,
       };
     }
     if (key.startsWith("forecast.") && ["forecast.metrics", "forecast.items", "forecast.hours", "forecast.ca7", "forecast.reliability"].includes(key)) {
@@ -429,6 +436,11 @@ async function getSourceInner(source: string, opts: { fresh?: boolean; days?: nu
           note: "Chaque prévision faite la veille est comparée au réel ; le calcul corrige ensuite ses écarts habituels (28 derniers jours).",
         };
       }
+    }
+    if (key === "incidents.recent") {
+      const list = (await incidentsWithImpact()).filter((i) => i.date >= shift(realToday, -60)).slice(0, 12);
+      if (!list.length) return { kind: "empty", reason: "Aucun incident noté sur les 60 derniers jours." };
+      return { kind: "list", items: list.map((i) => ({ label: `${frShort(i.date)} · ${i.service === "jour" ? "journée" : i.service}`, value: `${i.text}${i.impact ? ` — ${i.impact.detail}` : ""}`, tone: "warn" as const })) };
     }
     if (key === "fiches.ratios") {
       const o = await fichesOverview();
@@ -517,6 +529,7 @@ forecast.metrics : prévisions de demain pour 8 chiffres (couverts, CA, commande
 forecast.items : articles attendus sur les 7 prochains jours (?n=15) comparés aux 7 derniers jours (table)
 forecast.hours : couverts prévus heure par heure le prochain jour ouvert (series)
 forecast.ca7 : CA prévu jour par jour sur 7 jours, avec le même jour N-1 (series)
+incidents.recent : incidents notés (pas de gaz, rupture, coupure…) et leur incidence estimée, 60 derniers jours (list)
 fiches.ratios : ratio matière et marge par plat, d'après les fiches techniques (list)
 forecast.tonight : service de ce soir et de ce midi, prévu contre déjà servi (list)
 alerts.today : ce qui demande une action (caisse non clôturée, fermetures, contrats, hausses de prix) (list)

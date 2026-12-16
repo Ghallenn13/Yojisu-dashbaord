@@ -80,8 +80,8 @@ export const MODULES: ModuleDef[] = [
   },
   {
     id: "agenda", label: "Agenda", group: "pilotage",
-    topics: "calendrier, notes partagées, rendez-vous, événements, rappels, contrats, engagements, résiliation, échéances, préavis, abonnements, JDC, Lightspeed, PayGreen",
-    defaultBlocks: [b("a1", "calendar", "Calendrier partagé", 0, 0, 12, 15), b("t1", "contracts", "Contrats", 0, 15, 12, 9)],
+    topics: "calendrier, notes partagées, rendez-vous, événements, rappels, incidents (panne, pas de gaz, rupture, coupure) et leur incidence, contrats, engagements, résiliation, échéances, préavis, abonnements, JDC, Lightspeed, PayGreen",
+    defaultBlocks: [b("a1", "calendar", "Calendrier partagé", 0, 0, 12, 15), b("i1", "incidents", "Incidents", 0, 15, 12, 8), b("t1", "contracts", "Contrats", 0, 23, 12, 9)],
   },
   {
     id: "tickets", label: "Tickets clients", group: "outils",

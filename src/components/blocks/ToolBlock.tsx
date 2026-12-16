@@ -12,6 +12,7 @@ import SettingsTool from "../modules/SettingsTool";
 import AccountingExport from "../modules/AccountingExport";
 import TicketsTool from "../modules/TicketsTool";
 import FichesTool from "../modules/FichesTool";
+import IncidentsTool from "../modules/IncidentsTool";
 
 export default function ToolBlock({ block }: { block: Block }) {
   switch (block.type) {
@@ -27,6 +28,7 @@ export default function ToolBlock({ block }: { block: Block }) {
     case "accounting": return <AccountingExport />;
     case "tickets": return <TicketsTool />;
     case "fiches": return <FichesTool />;
+    case "incidents": return <IncidentsTool />;
     default: return <div className="text-xs text-muted">Bloc inconnu</div>;
   }
 }

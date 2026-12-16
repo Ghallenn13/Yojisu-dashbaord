@@ -3,7 +3,7 @@ import { getUser } from "@/lib/session";
 import { kvGet, kvSet } from "@/lib/store";
 import { NOTE_CATEGORIES, type NoteCategory } from "@/lib/notes";
 
-export type Note = { id: string; date: string; text: string; visibility: "tous" | "direction" | "moi"; author: string; category?: NoteCategory };
+export type Note = { id: string; date: string; text: string; visibility: "tous" | "direction" | "moi"; author: string; category?: NoteCategory; incidentId?: string };
 
 // Notes du calendrier, filtrées selon qui peut les voir.
 export async function GET() {
@@ -35,5 +35,7 @@ export async function DELETE(req: Request) {
   if (!note) return NextResponse.json({ error: "Introuvable" }, { status: 404 });
   if (note.author !== user.id && user.role !== "admin") return NextResponse.json({ error: "Seul l'auteur peut supprimer" }, { status: 403 });
   await kvSet("notes:calendar", notes.filter((n) => n.id !== id));
+  // Une note « Incident » supprimée du calendrier supprime l'incident (et son effet sur les prévisions).
+  if (note.incidentId) { const { deleteIncident } = await import("@/lib/incidentsStore"); await deleteIncident(note.incidentId); }
   return NextResponse.json({ ok: true });
 }

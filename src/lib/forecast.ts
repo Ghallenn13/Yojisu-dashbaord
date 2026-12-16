@@ -8,6 +8,7 @@
 import { env } from "./env";
 import { getDays, sumDays, parisToday, type DaySummary } from "./connectors/zelty";
 import { closedChecker } from "./closures";
+import { applyIncidents } from "./incidents";
 import { kvGet, kvGetMany, kvSet } from "./store";
 
 export type Service = "midi" | "soir";
@@ -82,7 +83,8 @@ async function history(dates: string[]): Promise<Hist> {
     i++;
     for (const { day, s } of await getDays(from, to)) out.set(day, s);
   }
-  return out;
+  // Journées avec incident : chiffres réels + incidence (ce que le service aurait fait sans l'incident).
+  return applyIncidents(out);
 }
 
 const trimmedMean = (xs: number[]) => {

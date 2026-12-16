@@ -7,6 +7,7 @@
 // - multipliée par un correctif appris : médiane de (réel ÷ prévu) sur les 28 derniers jours évalués (dès 7 jours).
 import { getDays, getCategories, categoryOfItem, parisToday, type Category, type DaySummary } from "./connectors/zelty";
 import { closedChecker } from "./closures";
+import { applyIncidents } from "./incidents";
 import { publicHoliday, schoolHoliday } from "./forecast";
 import { kvGetMany, kvSet } from "./store";
 
@@ -50,7 +51,7 @@ async function hist(from: string, to: string): Promise<Map<string, DaySummary>> 
     const b = shift(a, 30) < to ? shift(a, 30) : to;
     for (const { day, s } of await getDays(a, b)) out.set(day, s);
   }
-  return out;
+  return applyIncidents(out); // incidents : réel + incidence
 }
 
 /** Correctif appris par chiffre : médiane réel ÷ prévu sur les 28 derniers jours (borné à ±25 %). */

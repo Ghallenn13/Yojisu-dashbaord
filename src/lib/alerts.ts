@@ -4,6 +4,7 @@ import { getDays, getClosures, parisToday } from "./connectors/zelty";
 import { kvGet, kvSet } from "./store";
 import { listSubs, notify } from "./push";
 import { forecastAccuracy } from "./forecast";
+import { incidentLabel, incidentsWithImpact } from "./incidents";
 import { connected } from "./env";
 
 const shift = (iso: string, n: number) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -112,6 +113,7 @@ export async function weeklyAlert(force = false): Promise<string> {
     up.length ? `En hausse : ${up.map((x) => `${x.k} (+${Math.round(x.pct * 100)} %)`).join(", ")}` : "",
     down.length ? `En baisse : ${down.map((x) => `${x.k} (${Math.round(x.pct * 100)} %)`).join(", ")}` : "",
     err !== null ? `Prévision des couverts : ${err} % d'écart moyen` : "",
+    ...(await incidentsWithImpact()).filter((i) => i.date >= from && i.date <= to).map((i) => `Incident ${fr(i.date).slice(0, 5)} ${incidentLabel(i)}`),
   ].filter(Boolean);
   await notify("hebdo", `Bilan de la semaine du ${fr(from).slice(0, 5)} au ${fr(to).slice(0, 5)}`, lines.join("\n"), "/ventes");
   await kvSet(`weekly:${from}`, { from, to, lines });

@@ -7,6 +7,7 @@ import { salePrice, labelKey } from "@/lib/labels";
 import { monthGoal } from "@/lib/goals";
 import { publicHoliday, schoolHoliday } from "@/lib/forecast";
 import { metricsOf } from "@/lib/predict";
+import { adjustDay } from "@/lib/incidents";
 
 // Commande Zelty telle que l'API la renvoie (montants en centimes).
 const order = (o: { id: string; at: string; ttc: number; ht: number; mode?: string; seats?: number; items: Array<[string, number, number, number]>; pay?: Array<[number, number, string?]>; status?: string }) => ({
@@ -160,5 +161,22 @@ describe("Duplicata en PDF", () => {
     const pdf = await ticketPdf(t, DEFAULT_COMPANY, { detailed: false, label: "Prestation de restauration", customer: "" });
     expect(Buffer.from(pdf.slice(0, 5)).toString()).toBe("%PDF-");
     expect(ticketFileName(t, false)).toBe("Ticket 9 du 11-12-2026 sans détail.pdf");
+  });
+});
+
+describe("Incidents", () => {
+  const day = summarize([order({ id: "1", at: "2026-12-15T12:10:00+01:00", ttc: 3400, ht: 3091, seats: 2, items: [["Torikatsudon", 1700, 1000, 155], ["Torikatsudon", 1700, 1000, 155]] })])["2026-12-15"];
+  it("garde le réel et ajoute l'incidence d'un plat indisponible", () => {
+    const d = adjustDay(day, { covers: 0, ca: 238, items: { "Yakiniku-don": 14 } }, "midi");
+    expect(d.items["Torikatsudon"]).toEqual([2, 34]);
+    expect(d.items["Yakiniku-don"]).toEqual([14, 238]);
+    expect(d.ca).toBe(272);
+    expect(day.ca).toBe(34); // la journée réelle n'est pas modifiée
+  });
+  it("ajoute les couverts perdus au service touché", () => {
+    const d = adjustDay(day, { covers: 30, ca: 500, items: {} }, "soir");
+    expect(d.covers).toBe(32);
+    expect(d.hoursCovers[20]).toBe(30);
+    expect(d.hoursCovers[12]).toBe(2);
   });
 });

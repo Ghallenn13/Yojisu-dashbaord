@@ -17,6 +17,7 @@ export async function GET(req: Request) {
   if (!saved && page === "agenda") saved = await mergeAgenda(user.id);
   if (saved) saved = await migrate(user.id, page, saved, mod.defaultBlocks);
   if (saved) saved = await addFicheBlocks(user.id, page, saved);
+  if (saved && page === "agenda") saved = await addIncidentsBlock(user.id, saved);
   return NextResponse.json({ blocks: saved ?? mod.defaultBlocks });
 }
 
@@ -119,6 +120,22 @@ async function addFicheBlocks(userId: string, page: string, blocks: Block[]): Pr
     const histKey = `history:${userId}:${page}`;
     await kvSet(histKey, [blocks, ...(await kvGet<Block[][]>(histKey, []))].slice(0, 30));
     await kvSet(`layout:${userId}:${page}`, next);
+  }
+  await kvSet(flag, true);
+  return next;
+}
+
+/** Incidents (validé par Raphaël le 16/12) : bloc ajouté une fois en bas de l'Agenda. */
+async function addIncidentsBlock(userId: string, blocks: Block[]): Promise<Block[]> {
+  const flag = `migrated:incidents:${userId}:agenda`;
+  if (await kvGet<boolean>(flag, false)) return blocks;
+  let next = blocks;
+  if (!blocks.some((b) => b.type === "incidents")) {
+    const bottom = Math.max(0, ...blocks.map((b) => b.layout.y + b.layout.h));
+    next = [...blocks, { id: "i1", type: "incidents", title: "Incidents", layout: { x: 0, y: bottom, w: 12, h: 8 } }];
+    const histKey = `history:${userId}:agenda`;
+    await kvSet(histKey, [blocks, ...(await kvGet<Block[][]>(histKey, []))].slice(0, 30));
+    await kvSet(`layout:${userId}:agenda`, next);
   }
   await kvSet(flag, true);
   return next;

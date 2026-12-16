@@ -94,7 +94,7 @@ export default function CalendarTool() {
         <label className="flex flex-col gap-1 text-xs text-muted">Note<input value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} placeholder="Livraison décalée, privatisation…" className={input} /></label>
         <div className="text-xs text-muted">Catégorie (facultatif)</div>
         <div className="flex flex-wrap gap-1.5">
-          {NOTE_CATEGORIES.map((c) => (
+          {NOTE_CATEGORIES.filter((c) => c.id !== "incident").map((c) => (
             <button
               key={c.id}
               onClick={() => setForm({ ...form, category: form.category === c.id ? undefined : c.id })}
