@@ -52,6 +52,24 @@ export default function TicketsTool() {
     w.document.open(); w.document.write(ticketHtml(t, company, { detailed, label, customer })); w.document.close();
   }
 
+  // PDF au format ticket de caisse, enregistré directement (ordi : Téléchargements ; iPhone : Partager › Enregistrer dans Fichiers).
+  const [pdfBusy, setPdfBusy] = useState<string | null>(null);
+  async function downloadPdf(t: Ticket, detailed: boolean) {
+    setPdfBusy(`${t.id}-${detailed}`); setErr("");
+    try {
+      const r = await fetch("/api/tickets/pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket: t, options: { detailed, label, customer } }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? "PDF impossible");
+      const blob = await r.blob();
+      const d = new Date(t.createdAt).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" }).replace(/\//g, "-");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `Ticket ${t.ref} du ${d}${detailed ? "" : " sans détail"}.pdf`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    } catch (e) { setErr(e instanceof Error ? e.message : "PDF impossible"); }
+    finally { setPdfBusy(null); }
+  }
+
   async function saveHead() {
     if (!company) return;
     const r = await sendJson<{ company: Company }>("/api/tickets", "PUT", company);
@@ -97,8 +115,16 @@ export default function TicketsTool() {
                     <br />{t.lines.slice(0, 4).map((l) => `${l.qty} × ${l.name}`).join(", ")}{t.lines.length > 4 ? "…" : ""}
                   </div>
                 </div>
-                <button className={btnGold} onClick={() => open(t, true)}>Ticket détaillé</button>
-                <button className={btnLine} onClick={() => open(t, false)}>Sans détail</button>
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex flex-wrap gap-2">
+                    <button className={btnGold} onClick={() => open(t, true)}>Ticket détaillé</button>
+                    <button className={btnLine} onClick={() => downloadPdf(t, true)} disabled={!!pdfBusy}>{pdfBusy === `${t.id}-true` ? "PDF…" : "PDF détaillé"}</button>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button className={btnLine} onClick={() => open(t, false)}>Sans détail</button>
+                    <button className={btnLine} onClick={() => downloadPdf(t, false)} disabled={!!pdfBusy}>{pdfBusy === `${t.id}-false` ? "PDF…" : "PDF sans détail"}</button>
+                  </div>
+                </div>
               </div>
             ))}
           </div>

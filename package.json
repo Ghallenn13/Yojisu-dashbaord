@@ -16,6 +16,7 @@
     "exceljs": "^4.4.0",
     "jszip": "^3.10.1",
     "next": "15.5.29",
+    "pdf-lib": "^1.17.1",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "react-grid-layout": "^2.4.0",

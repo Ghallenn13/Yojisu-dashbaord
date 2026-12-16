@@ -151,3 +151,14 @@ describe("Heure de Paris", () => {
     expect(parisHour(new Date("2026-12-15T23:30:00Z"))).toBe(0);
   });
 });
+
+describe("Duplicata en PDF", () => {
+  it("produit un PDF au format ticket et un nom de fichier lisible", async () => {
+    const { ticketPdf, ticketFileName } = await import("@/lib/ticketPdf");
+    const { DEFAULT_COMPANY } = await import("@/lib/company");
+    const t = toTicket(order({ id: "9", at: "2026-12-11T22:06:40+01:00", ttc: 5680, ht: 5384, items: [["Unagi", 2840, 550, 148], ["Unagi", 2840, 550, 148]], pay: [[5680, 19862, "CB"]] }), {});
+    const pdf = await ticketPdf(t, DEFAULT_COMPANY, { detailed: false, label: "Prestation de restauration", customer: "" });
+    expect(Buffer.from(pdf.slice(0, 5)).toString()).toBe("%PDF-");
+    expect(ticketFileName(t, false)).toBe("Ticket 9 du 11-12-2026 sans détail.pdf");
+  });
+});
