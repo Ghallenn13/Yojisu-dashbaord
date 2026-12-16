@@ -38,7 +38,7 @@ export async function upsertIncident(input: Partial<Incident> & { date: string; 
   inc.noteId = note.id;
   await kvSet("notes:calendar", [...notes.filter((n) => n.id !== note.id), note]);
   await saveIncidents([...list.filter((x) => x.id !== inc.id), inc]);
-  await kvSet("pred:cache", null); // les prévisions se recalculent avec l'incidence
+  await kvSet("pred:cache", { at: 0, day: "", data: [] }); // les prévisions se recalculent avec l'incidence
   return inc;
 }
 
@@ -46,7 +46,7 @@ export async function deleteIncident(id: string): Promise<void> {
   const list = await listIncidents();
   const inc = list.find((x) => x.id === id);
   await saveIncidents(list.filter((x) => x.id !== id));
-  await kvSet("pred:cache", null);
+  await kvSet("pred:cache", { at: 0, day: "", data: [] });
   if (inc?.noteId) {
     const notes = await kvGet<Note[]>("notes:calendar", []);
     await kvSet("notes:calendar", notes.filter((n) => n.id !== inc.noteId));
