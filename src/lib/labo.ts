@@ -105,6 +105,7 @@ export async function simulateDish(inp: SimInput) {
 }
 
 // ---------- carnet d'expériences ----------
+const CAT_LABEL: Record<string, string> = { plats: "plats", entrees: "entrées", desserts: "desserts", boissons: "boissons", formules: "formules", boutique: "articles boutique", autre: "articles" };
 export type Experiment = { id: string; title: string; kind: "prix" | "plat" | "formule" | "promo" | "communication" | "autre"; start: string; end?: string; dishes: string[]; note?: string; createdAt: string; verdicts: Verdict[] };
 export type Measure = { label: string; actual: number; baseline: number; effect: number; unit: string };
 export type Verdict = { at: string; days: number; level: "insuffisant" | "pas-net" | "probable" | "fort"; summary: string; measures: Measure[]; warnings: string[] };
@@ -148,13 +149,15 @@ export async function measureExperiment(exp: Experiment): Promise<Verdict> {
   for (const k of keys) {
     const act = post.reduce((a, d) => a + metric(all.get(d)!, k), 0), bas = post.reduce((a, d) => a + baseline(d, k, exp.start), 0);
     if (!bas) continue;
-    const effect = act / bas - 1;
     const errs = pre.map((d) => { const b = baseline(d, k, preRef); return b ? metric(all.get(d)!, k) / b - 1 : null; }).filter((x): x is number => x !== null);
     const bias = errs.length ? errs.reduce((a, b) => a + b, 0) / errs.length : 0;
     const sd = errs.length > 2 ? Math.sqrt(errs.reduce((a, e) => a + (e - bias) ** 2, 0) / (errs.length - 1)) : 0.25;
+    // La référence est corrigée de son erreur habituelle (vue sur les 4 semaines d'avant) : le tableau et le verdict disent la même chose.
+    const fixed = bas * (1 + Math.max(-0.5, Math.min(0.5, bias)));
+    const effect = act / fixed - 1;
     const label = k === "ca" ? "CA" : k === "covers" ? "Couverts" : k === "avg" ? "Ticket moyen" : `Ventes ${k}`;
-    measures.push({ label, actual: r2(k === "avg" ? act / post.length : act), baseline: r2(k === "avg" ? bas / post.length : bas), effect: r2(effect * 100), unit: k === "ca" || k === "avg" ? "€" : "" });
-    if ((exp.dishes.length ? k === exp.dishes[0] : k === "ca")) main = { effect, bias, sd };
+    measures.push({ label, actual: r2(k === "avg" ? act / post.length : act), baseline: r2(k === "avg" ? fixed / post.length : fixed), effect: r2(effect * 100), unit: k === "ca" || k === "avg" ? "€" : "" });
+    if ((exp.dishes.length ? k === exp.dishes[0] : k === "ca")) main = { effect, bias: 0, sd };
   }
   // Effet de bord : les autres plats de la même catégorie.
   if (exp.dishes.length) {
@@ -162,7 +165,7 @@ export async function measureExperiment(exp: Experiment): Promise<Verdict> {
     const sumCat = (s: DaySummary) => Object.entries(s.items).filter(([n]) => !exp.dishes.includes(n) && categoryOfItem(n, cats) === cat).reduce((a, [, [q]]) => a + q, 0);
     const act = post.reduce((a, d) => a + sumCat(all.get(d)!), 0);
     const bas = post.reduce((a, d) => a + trimmedMean(sameBefore(d, exp.start).map((x) => all.get(x)).filter((s): s is DaySummary => !!s && s.orders > 0).map(sumCat)), 0);
-    if (bas) measures.push({ label: `Autres ${cat}`, actual: Math.round(act), baseline: Math.round(bas), effect: r2((act / bas - 1) * 100), unit: "" });
+    if (bas) measures.push({ label: `Autres ${CAT_LABEL[cat] ?? cat}`, actual: Math.round(act), baseline: Math.round(bas), effect: r2((act / bas - 1) * 100), unit: "" });
   }
   const warnings: string[] = [];
   const hol = post.filter((d) => schoolHoliday(d) || publicHoliday(d)).length;
