@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, loginEnabled, sessionKey, verifySession } from "@/lib/auth";
 
-// /api/cron/daily a sa propre vérification (Vercel Cron).
-const PUBLIC = ["/login", "/api/login", "/api/cron/daily", "/manifest.webmanifest", "/sw.js", "/icon-192.png", "/icon-512.png", "/favicon.ico"];
+// /api/cron/daily et /api/cron/labo ont leur propre vérification (Vercel Cron).
+const PUBLIC = ["/login", "/api/login", "/api/cron/daily", "/api/cron/labo", "/manifest.webmanifest", "/sw.js", "/icon-192.png", "/icon-512.png", "/favicon.ico"];
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;

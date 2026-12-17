@@ -6,10 +6,12 @@ import { useHub } from "./HubContext";
 import ChatBar from "./ChatBar";
 import DayNav from "./DayNav";
 import AddBlockPanel from "./AddBlockPanel";
+import NotifBell from "./NotifBell";
 
 const GROUPS: Array<{ id: string; label: string }> = [
   { id: "pilotage", label: "Pilotage" },
   { id: "outils", label: "Outils" },
+  { id: "labo", label: "Labo" },
   { id: "systeme", label: "" },
 ];
 
@@ -75,6 +77,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         >
           {hub.editing ? "Terminer" : "Modifier la page"}
         </button>
+        <NotifBell />
         {!hub.user.open && <button
           onClick={async () => { await fetch("/api/logout", { method: "POST" }); location.href = "/login"; }}
           className="size-9 rounded-full bg-line text-gold text-sm uppercase"

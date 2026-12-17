@@ -73,6 +73,21 @@ const TOOLS: Anthropic.Tool[] = [
     input_schema: { type: "object", properties: { supplier: { type: "string", description: "fournisseur, ex. JFC" }, invoice: { type: "string", description: "numéro de facture, si précisé" } }, required: ["supplier"] },
   },
   {
+    name: "journal_lookup",
+    description: "Lit le journal de bord (une page par jour sur 2 ans : CA, couverts, N-1, prévu, météo, vacances, incidents, notes, signaux, et la note de Raphaël). Pour « comment s'est passée la Saint-Valentin l'an dernier », « quels jours a-t-il plu en novembre », « que s'est-il passé le 3 mars ». Donne une période, et/ou des mots à chercher.",
+    input_schema: { type: "object", properties: { from: { type: "string", description: "AAAA-MM-JJ" }, to: { type: "string", description: "AAAA-MM-JJ" }, query: { type: "string", description: "mots à chercher (facultatif)" } } },
+  },
+  {
+    name: "start_experiment",
+    description: "Lance une expérience dans le carnet d'expériences (changement de prix, nouveau plat, formule, promo, communication). Le Hub mesure son effet contre ce qui se serait passé sans le changement et rend un verdict chaque lundi.",
+    input_schema: { type: "object", properties: { title: { type: "string" }, kind: { type: "string", enum: ["prix", "plat", "formule", "promo", "communication", "autre"] }, start: { type: "string", description: "AAAA-MM-JJ" }, end: { type: "string" }, dishes: { type: "array", items: { type: "string" } }, note: { type: "string" } }, required: ["title", "start"] },
+  },
+  {
+    name: "experiment_verdict",
+    description: "Donne maintenant le verdict d'une expérience du carnet (par son titre). Dit clairement s'il n'y a pas encore assez de données pour conclure.",
+    input_schema: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
+  },
+  {
     name: "add_incident",
     description: "Note un incident qui a perturbé un service (pas de gaz, panne, rupture de produit, coupure, équipe réduite…). Les chiffres réels sont gardés ; le Hub estime l'incidence et en tient compte dans les prévisions. « hier midi pas de gaz, pas de yakiniku don » = service midi d'hier, plats indisponibles [yakiniku don]. Sans plat cité, c'est tout le service qui est touché.",
     input_schema: { type: "object", properties: { date: { type: "string", description: "AAAA-MM-JJ" }, service: { type: "string", enum: ["midi", "soir", "jour"] }, type: { type: "string", enum: ["panne", "rupture", "equipe", "meteo", "exterieur", "autre"] }, text: { type: "string", description: "ce qui s'est passé, court" }, dishes: { type: "array", items: { type: "string" }, description: "plats indisponibles, dans les mots de l'utilisateur" }, lost_covers: { type: "number" }, lost_ca: { type: "number" } }, required: ["date", "service", "text"] },
@@ -179,6 +194,30 @@ ${(blocks ?? []).map((b) => `- ${b.id} | ${b.type}${b.chart ? `/${b.chart}` : ""
         } catch (e) {
           out = e instanceof Error ? e.message : "échec";
         }
+      } else if (u.name === "journal_lookup") {
+        const { readJournal, journalNotes } = await import("@/lib/journal");
+        const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
+        const from = String(input.from || "") || new Date(Date.parse(today) - 731 * 864e5).toISOString().slice(0, 10);
+        const to = String(input.to || "") || today;
+        const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+        const words = norm(String(input.query ?? "")).split(/\s+/).filter(Boolean);
+        const notes = await journalNotes();
+        const list = (await readJournal(from, to)).filter((e) => !words.length || words.every((w) => norm(`${e.text} ${notes[e.date] ?? ""}`).includes(w))).slice(0, 40);
+        out = list.length ? list.map((e) => `${e.date} : ${e.text}${notes[e.date] ? ` Note de Raphaël : ${notes[e.date]}` : ""}`).join("\n") : "Aucune page du journal pour cette recherche (le passé se remplit chaque nuit).";
+      } else if (u.name === "start_experiment") {
+        const { listExperiments, saveExperiments } = await import("@/lib/experiments");
+        const { matchDishes } = await import("@/lib/incidentsStore");
+        const { found } = await matchDishes(((input.dishes as unknown as string[]) ?? []).map(String));
+        const exp = { id: crypto.randomUUID(), title: String(input.title).slice(0, 120), kind: (String(input.kind ?? "autre")) as "autre", start: String(input.start), end: input.end ? String(input.end) : undefined, dishes: found, note: input.note ? String(input.note) : undefined, createdAt: new Date().toISOString(), verdicts: [] };
+        await saveExperiments([...(await listExperiments()), exp]);
+        if (currentPage !== "experiences" && visible.some((m) => m.id === "experiences")) { currentPage = "experiences"; actions.push({ type: "navigate", page: "experiences" }); }
+        out = `Expérience lancée : « ${exp.title} » à partir du ${exp.start}${found.length ? ` (plats suivis : ${found.join(", ")})` : ""}. Premier verdict lundi matin ; il faut au moins 7 jours ouverts pour conclure.`;
+      } else if (u.name === "experiment_verdict") {
+        const { listExperiments, verdictFor } = await import("@/lib/experiments");
+        const q = String(input.title).toLowerCase();
+        const exp = (await listExperiments()).find((e) => e.title.toLowerCase().includes(q) || q.includes(e.title.toLowerCase()));
+        if (!exp) out = "Expérience introuvable dans le carnet.";
+        else { const r = await verdictFor(exp.id); const v = r.verdicts[0]; out = `${v.summary}${v.warnings.length ? ` À noter : ${v.warnings.join(" ; ")}.` : ""} Détail : ${v.measures.map((m) => `${m.label} ${m.effect >= 0 ? "+" : ""}${m.effect} % (réel ${Math.round(m.actual)} contre ${Math.round(m.baseline)} attendus)`).join(" ; ")}`; }
       } else if (u.name === "add_incident") {
         try {
           const { matchDishes, upsertIncident } = await import("@/lib/incidentsStore");

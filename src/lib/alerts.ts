@@ -14,8 +14,7 @@ const fr = (iso: string) => iso.split("-").reverse().join("/");
 export async function priceAlerts(): Promise<string> {
   if (!connected.sheet()) return "feuille non connectée";
   const subs = (await listSubs()).filter((s) => s.prefs?.prix !== false);
-  if (!subs.length) return "personne d'abonné";
-  const minThreshold = Math.min(...subs.map((s) => s.threshold || 5));
+  const minThreshold = subs.length ? Math.min(...subs.map((s) => s.threshold || 5)) : 5;
   const seen = await kvGet<string>("alerts:prices:seen", shift(parisToday(), -7));
   const lines = (await readInvoiceLines()).sort((a, b) => a.date.localeCompare(b.date));
   const last = new Map<string, number>();
@@ -35,6 +34,8 @@ export async function priceAlerts(): Promise<string> {
   await kvSet("alerts:prices:seen", maxDate);
   if (!hikes.length) return "aucune hausse";
   hikes.sort((a, b) => b.pct - a.pct);
+  const { addNotif } = await import("./push");
+  await addNotif("prix", `${hikes.length} hausse${hikes.length > 1 ? "s" : ""} de prix`, hikes.map((h) => h.text).join("\n"), "/achats").catch(() => {});
   let sent = 0;
   for (const s of subs) {
     const mine = hikes.filter((h) => h.pct >= (s.threshold || 5));
@@ -87,8 +88,7 @@ export async function weeklyAlert(force = false): Promise<string> {
   const today = parisToday();
   const dow = new Date(today + "T12:00:00Z").getUTCDay(); // 1 = lundi
   if (dow !== 1 && !force) return "pas lundi";
-  const subs = (await listSubs()).filter((s) => s.prefs?.hebdo !== false);
-  if (!subs.length) return "personne d'abonné";
+
   const from = shift(today, -7), to = shift(today, -1);
   const [cur, ly, prev4] = await Promise.all([getDays(from, to), getDays(shift(from, -364), shift(to, -364)), getDays(shift(from, -28), shift(from, -1))]);
   const sum = (l: typeof cur) => l.reduce((a, d) => a + d.s.ca, 0);

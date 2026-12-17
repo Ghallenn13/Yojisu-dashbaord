@@ -4,7 +4,7 @@ import type { Block } from "./blocks";
 export type ModuleDef = {
   id: string;
   label: string;
-  group: "pilotage" | "outils" | "systeme";
+  group: "pilotage" | "outils" | "labo" | "systeme";
   /** Ce dont parle cette page : aide le chat à reconnaître quand changer d'onglet. */
   topics: string;
   defaultBlocks: Block[];
@@ -79,6 +79,11 @@ export const MODULES: ModuleDef[] = [
     defaultBlocks: [b("i1", "inventory", "Inventaire par fournisseur", 0, 0, 12, 12)],
   },
   {
+    id: "journal", label: "Journal de bord", group: "pilotage",
+    topics: "journal de bord, ce qui s'est passé tel jour, historique des journées, météo passée, notes du jour",
+    defaultBlocks: [b("j1", "journal", "Journal de bord", 0, 0, 12, 16)],
+  },
+  {
     id: "agenda", label: "Agenda", group: "pilotage",
     topics: "calendrier, notes partagées, rendez-vous, événements, rappels, incidents (panne, pas de gaz, rupture, coupure) et leur incidence, contrats, engagements, résiliation, échéances, préavis, abonnements, JDC, Lightspeed, PayGreen",
     defaultBlocks: [b("a1", "calendar", "Calendrier partagé", 0, 0, 12, 15), b("i1", "incidents", "Incidents", 0, 15, 12, 8), b("t1", "contracts", "Contrats", 0, 23, 12, 9)],
@@ -102,6 +107,26 @@ export const MODULES: ModuleDef[] = [
     id: "studio", label: "Studio photo", group: "outils",
     topics: "photos produits, vaisselle, détourage, fond, fiche produit pour le site, import depuis un lien fournisseur",
     defaultBlocks: [b("p1", "studio", "Studio photo", 0, 0, 12, 12)],
+  },
+  {
+    id: "carte", label: "Ingénierie de la carte", group: "labo",
+    topics: "ingénierie de la carte, menu engineering, stars, chevaux de trait, énigmes, poids morts, popularité et marge des plats",
+    defaultBlocks: [b("e1", "menu-eng", "Ingénierie de la carte", 0, 0, 12, 18)],
+  },
+  {
+    id: "simulateur", label: "Simulateur « et si… »", group: "labo",
+    topics: "simulation, et si je change le prix, retirer un plat de la carte, effet sur le CA et la marge",
+    defaultBlocks: [b("s1", "simulator", "Simulateur « et si… »", 0, 0, 12, 12)],
+  },
+  {
+    id: "associes", label: "Plats associés", group: "labo",
+    topics: "plats commandés ensemble, paniers, idées de formules, ventes croisées",
+    defaultBlocks: [b("a1", "pairs", "Plats associés", 0, 0, 12, 18)],
+  },
+  {
+    id: "experiences", label: "Carnet d'expériences", group: "labo",
+    topics: "expériences, tester un changement de prix, nouveau plat, promotion, effet mesuré, verdict",
+    defaultBlocks: [b("x1", "experiments", "Carnet d'expériences", 0, 0, 12, 16)],
   },
   {
     id: "parametres", label: "Paramètres", group: "systeme",

@@ -561,3 +561,48 @@ export function summarize(orders: Array<Record<string, unknown>>): Record<string
   for (const o of orders) addOrder(days, o);
   return Object.fromEntries([...days.entries()].map(([d, s]) => [d, round(s)]));
 }
+
+// ---------- paniers (plats commandés ensemble) ----------
+export type Basket = { orders: number; items: Record<string, number>; pairs: Record<string, number> };
+export const PAIR_SEP = "\u0001";
+/** Panier d'une liste de commandes : nombre de tickets contenant chaque article et chaque paire d'articles (pur, testé). */
+export function basketOf(orders: Json[]): Basket {
+  const b: Basket = { orders: 0, items: {}, pairs: {} };
+  for (const o of orders) {
+    if (o.status === "cancelled") continue;
+    const names = [...new Set(((o.items ?? []) as Json[]).map((it) => String(it.name ?? "").trim()).filter(Boolean))].sort();
+    if (!names.length) continue;
+    b.orders++;
+    for (const n of names) b.items[n] = (b.items[n] ?? 0) + 1;
+    for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) { const k = names[i] + PAIR_SEP + names[j]; b.pairs[k] = (b.pairs[k] ?? 0) + 1; }
+  }
+  return b;
+}
+/** Paniers jour par jour (gardés une fois la journée passée), additionnés sur la période. */
+export async function getBaskets(from: string, to: string): Promise<Basket & { days: number }> {
+  const todayIso = parisToday();
+  const last = to < todayIso ? to : addDays(todayIso, -1);
+  const list: string[] = [];
+  for (let d = from; d <= last; d = addDays(d, 1)) list.push(d);
+  const key = (d: string) => `zelty:basket:v1:${d}`;
+  const saved = await kvGetMany<Basket>(list.map(key));
+  const missing = list.filter((d) => !saved[key(d)]);
+  for (let i = 0; i < missing.length; ) {
+    const start = missing[i];
+    let end = start;
+    while (i + 1 < missing.length && missing[i + 1] <= addDays(start, 30)) end = missing[++i];
+    i++;
+    const byDay = new Map<string, Json[]>();
+    for (const o of await listOrders({ from: start, to: end })) { const d = String(o.created_at ?? "").slice(0, 10); byDay.set(d, [...(byDay.get(d) ?? []), o]); }
+    for (let d = start; d <= end; d = addDays(d, 1)) { const b = basketOf(byDay.get(d) ?? []); saved[key(d)] = b; await kvSet(key(d), b); }
+  }
+  const out: Basket & { days: number } = { orders: 0, items: {}, pairs: {}, days: 0 };
+  for (const d of list) {
+    const b = saved[key(d)];
+    if (!b || !b.orders) continue;
+    out.days++; out.orders += b.orders;
+    for (const [k, v] of Object.entries(b.items)) out.items[k] = (out.items[k] ?? 0) + v;
+    for (const [k, v] of Object.entries(b.pairs)) out.pairs[k] = (out.pairs[k] ?? 0) + v;
+  }
+  return out;
+}

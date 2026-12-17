@@ -59,7 +59,7 @@ const SCHOOL_B: Array<[string, string, string]> = [
 export const schoolHoliday = (iso: string) => SCHOOL_B.find(([a, b]) => iso >= a && iso < b)?.[2] ?? null;
 
 // ---------- météo ----------
-const CODES: Record<number, string> = { 0: "soleil", 1: "peu nuageux", 2: "nuageux", 3: "couvert", 45: "brouillard", 48: "brouillard", 51: "bruine", 53: "bruine", 55: "bruine", 61: "pluie", 63: "pluie", 65: "forte pluie", 80: "averses", 81: "averses", 82: "fortes averses", 95: "orage" };
+export const CODES: Record<number, string> = { 0: "soleil", 1: "peu nuageux", 2: "nuageux", 3: "couvert", 45: "brouillard", 48: "brouillard", 51: "bruine", 53: "bruine", 55: "bruine", 61: "pluie", 63: "pluie", 65: "forte pluie", 80: "averses", 81: "averses", 82: "fortes averses", 95: "orage" };
 async function weatherWeek(): Promise<Record<string, NonNullable<DayForecast["weather"]>>> {
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${env.weatherLat}&longitude=${env.weatherLon}&daily=weather_code,temperature_2m_max,precipitation_sum,precipitation_probability_max&timezone=Europe%2FParis&forecast_days=8`;
   const res = await fetch(url, { next: { revalidate: 3600 } });

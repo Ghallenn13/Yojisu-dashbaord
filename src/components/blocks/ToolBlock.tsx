@@ -13,6 +13,11 @@ import AccountingExport from "../modules/AccountingExport";
 import TicketsTool from "../modules/TicketsTool";
 import FichesTool from "../modules/FichesTool";
 import IncidentsTool from "../modules/IncidentsTool";
+import JournalTool from "../modules/JournalTool";
+import MenuEngTool from "../modules/MenuEngTool";
+import SimulatorTool from "../modules/SimulatorTool";
+import PairsTool from "../modules/PairsTool";
+import ExperimentsTool from "../modules/ExperimentsTool";
 
 export default function ToolBlock({ block }: { block: Block }) {
   switch (block.type) {
@@ -29,6 +34,11 @@ export default function ToolBlock({ block }: { block: Block }) {
     case "tickets": return <TicketsTool />;
     case "fiches": return <FichesTool />;
     case "incidents": return <IncidentsTool />;
+    case "journal": return <JournalTool />;
+    case "menu-eng": return <MenuEngTool />;
+    case "simulator": return <SimulatorTool />;
+    case "pairs": return <PairsTool />;
+    case "experiments": return <ExperimentsTool />;
     default: return <div className="text-xs text-muted">Bloc inconnu</div>;
   }
 }

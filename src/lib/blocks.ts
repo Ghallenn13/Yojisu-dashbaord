@@ -19,6 +19,11 @@ export type BlockType =
   | "recipes"
   | "fiches" // fiches techniques
   | "incidents" // incidents (pas de gaz, rupture…)
+  | "journal" // journal de bord
+  | "menu-eng" // ingénierie de la carte
+  | "simulator" // simulateur « et si… »
+  | "pairs" // plats associés
+  | "experiments" // carnet d'expériences
   | "labels"
   | "settings"
   | "accounting" // export comptable mensuel
@@ -43,7 +48,7 @@ export type Block = {
 };
 
 export const TOOL_BLOCKS: BlockType[] = [
-  "inventory", "calendar", "studio", "invoice-drop", "supplier-compare", "contracts", "recipes", "fiches", "incidents", "labels", "settings", "accounting", "tickets",
+  "inventory", "calendar", "studio", "invoice-drop", "supplier-compare", "contracts", "recipes", "fiches", "incidents", "journal", "menu-eng", "simulator", "pairs", "experiments", "labels", "settings", "accounting", "tickets",
 ];
 
 /** Sources dont la période se règle sur le bloc (sélecteur 1 j / 7 j / 30 j). */

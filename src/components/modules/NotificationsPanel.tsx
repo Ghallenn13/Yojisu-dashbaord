@@ -93,7 +93,7 @@ export default function NotificationsPanel() {
           {Object.entries(info!.labels).map(([k, label]) => (
             <label key={k} className="flex items-center justify-between gap-3 py-1 text-sm min-h-11">
               <span>{label}</span>
-              <input type="checkbox" className="size-5 accent-[var(--gold)]" checked={d.prefs[k] !== false} onChange={(e) => update({ prefs: { ...d.prefs, [k]: e.target.checked } })} />
+              <input type="checkbox" className="size-5 accent-[var(--gold)]" checked={d.prefs[k] ?? k !== "journal"} onChange={(e) => update({ prefs: { ...d.prefs, [k]: e.target.checked } })} />
             </label>
           ))}
           <label className="flex items-center justify-between gap-3 py-1 text-sm min-h-11">

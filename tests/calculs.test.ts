@@ -180,3 +180,71 @@ describe("Incidents", () => {
     expect(d.hoursCovers[12]).toBe(2);
   });
 });
+
+describe("Labo", async () => {
+  const { basketOf } = await import("@/lib/connectors/zelty");
+  const { rankPairs, classifyMenu, simulate, decide } = await import("@/lib/labo");
+  it("compte les plats commandés ensemble, une fois par ticket", () => {
+    const b = basketOf([
+      order({ id: "1", at: "2026-12-11T12:00:00+01:00", ttc: 0, ht: 0, items: [["Ramen", 1600, 1000, 145], ["Gyoza", 700, 1000, 64], ["Gyoza", 700, 1000, 64]] }),
+      order({ id: "2", at: "2026-12-11T12:00:00+01:00", ttc: 0, ht: 0, items: [["Ramen", 1600, 1000, 145], ["Gyoza", 700, 1000, 64]] }),
+      order({ id: "3", at: "2026-12-11T12:00:00+01:00", ttc: 0, ht: 0, items: [["Ramen", 1600, 1000, 145]] }),
+      order({ id: "4", at: "2026-12-11T12:00:00+01:00", ttc: 0, ht: 0, items: [["Chirashi", 1700, 1000, 155]] }),
+    ]);
+    expect(b.orders).toBe(4);
+    expect(b.items).toEqual({ Ramen: 3, Gyoza: 2, Chirashi: 1 });
+    const [p] = rankPairs(b, 1);
+    expect(p).toMatchObject({ a: "Gyoza", b: "Ramen", together: 2, confAB: 1 });
+    expect(p.confBA).toBeCloseTo(2 / 3, 5);
+    expect(p.lift).toBeCloseTo((2 * 4) / (2 * 3), 5);
+  });
+  it("classe la carte en stars, chevaux de trait, énigmes et poids morts", () => {
+    const r = classifyMenu([
+      { dish: "Star", category: "plats", qty: 400, price: 16, margin: 12, ratio: 0.2 },
+      { dish: "Cheval", category: "plats", qty: 300, price: 13, margin: 7, ratio: 0.35 },
+      { dish: "Enigme", category: "plats", qty: 40, price: 22, margin: 15, ratio: 0.2 },
+      { dish: "Mort", category: "plats", qty: 30, price: 12, margin: 6, ratio: 0.4 },
+      { dish: "Sans fiche", category: "plats", qty: 200, price: 15, margin: null, ratio: null },
+    ]);
+    const cls = Object.fromEntries(r.rows.map((x) => [x.dish, x.cls]));
+    expect(cls).toEqual({ Star: "star", Cheval: "cheval", Enigme: "enigme", Mort: "poids-mort", "Sans fiche": "a-chiffrer" });
+    expect(r.popularityLine).toBeCloseTo(0.14, 5);
+  });
+  it("simule une hausse de prix et un retrait de la carte", () => {
+    const stat = { dish: "Ramen", category: "plats" as const, qty: 300, ca: 4800, avgPrice: 16, takeawayShare: 0 };
+    const up = simulate(stat, 2.58, 10, [], { dish: "Ramen", newPrice: 16.5, elasticity: -0.8 });
+    expect(up.before.qty).toBe(70);
+    expect(up.after.qty).toBeCloseTo(70 * Math.pow(16.5 / 16, -0.8), 6);
+    expect(up.delta.margin).toBeGreaterThan(0);
+    const out = simulate(stat, 2.58, 10, [{ qty: 100, price: 15, margin: 10 }], { dish: "Ramen", remove: true, substitution: 0.5 });
+    expect(out.after.ca).toBeCloseTo(35 * 15, 6);
+    expect(out.delta.ca).toBeCloseTo(35 * 15 - 70 * 16, 2);
+  });
+  it("ne conclut pas avant 7 jours et distingue un vrai effet du bruit", () => {
+    expect(decide(0.3, 0, 0.1, 5).level).toBe("insuffisant");
+    expect(decide(0.02, 0, 0.12, 14).level).toBe("pas-net");
+    expect(decide(0.15, 0, 0.12, 21).level).toBe("fort");
+    expect(decide(0.08, 0, 0.12, 10).level).toBe("probable");
+  });
+});
+
+describe("Signaux faibles et journal", async () => {
+  const { detectSignals } = await import("@/lib/signals");
+  const { journalText } = await import("@/lib/journal");
+  const mkDay = (date: string, covers: number, gyoza: number) => ({ date, s: summarize([order({ id: date, at: `${date}T12:00:00+01:00`, ttc: covers * 1000, ht: covers * 900, seats: covers, items: [["Ramen", covers * 1000 - gyoza * 100, 1000, 0], ...Array.from({ length: gyoza }, () => ["Gyoza", 100, 1000, 0] as [string, number, number, number])] })])[date] });
+  const days = (from: string, n: number, covers: number, gyoza: number) => Array.from({ length: n }, (_, i) => { const d = new Date(from + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + i); return mkDay(d.toISOString().slice(0, 10), covers, gyoza); });
+  it("repère un plat qui décroche depuis 3 semaines", () => {
+    const s = detectSignals(days("2026-11-26", 21, 100, 20), days("2026-10-15", 42, 100, 30));
+    expect(s.map((x) => x.id)).toContain("plat:Gyoza:down");
+    expect(s.find((x) => x.id === "plat:Gyoza:down")!.text).toMatch(/Gyoza baisse/);
+  });
+  it("ne signale rien quand rien ne change", () => {
+    expect(detectSignals(days("2026-11-26", 21, 100, 30), days("2026-10-15", 42, 100, 30)).filter((x) => x.id.startsWith("plat:"))).toEqual([]);
+  });
+  it("écrit une page de journal lisible", () => {
+    const t = journalText({ date: "2026-12-15", open: true, ca: 11240, covers: 312, orders: 300, avg: 37.5, midi: { covers: 205, ca: 7000 }, soir: { covers: 107, ca: 4240 }, takeawayShare: 0.2, n1: { ca: 12000, covers: 330 }, pred: 318, weather: { label: "pluie", tmax: 12, tmin: 6, rainMm: 4 }, school: undefined, holiday: undefined, closure: undefined, incidents: ["midi : pas de gaz (−12 Yakiniku-don)"], notes: [], top: [{ dish: "Gyoza", qty: 80 }], up: [], down: [], signals: [] });
+    expect(t).toMatch(/^Mardi 15 décembre 2026\. CA 11\s240\s€ \(-6\s% vs N-1\)/);
+    expect(t).toContain("Incident : midi : pas de gaz");
+    expect(t).toContain("pluie, 6–12°, 4 mm");
+  });
+});
