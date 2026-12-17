@@ -30,9 +30,9 @@ export function rankPairs(b: { orders: number; items: Record<string, number>; pa
   }
   return out.sort((x, y) => y.lift - x.lift || y.together - x.together);
 }
-export async function pairsAnalysis(days = 60) {
+export async function pairsAnalysis(days = 60, opts: { cachedOnly?: boolean } = {}) {
   const to = shift(parisToday(), -1), from = shift(to, -(days - 1));
-  const [b, cats] = await Promise.all([getBaskets(from, to), getCategories().catch(() => ({} as Record<string, Category>))]);
+  const [b, cats] = await Promise.all([getBaskets(from, to, opts), getCategories().catch(() => ({} as Record<string, Category>))]);
   const cat = (n: string) => categoryOfItem(n, cats);
   const pairs = rankPairs(b, Math.max(8, Math.round(b.orders * 0.004)), (n) => cat(n) === "boutique" || /^(vaisselle|épicerie|epicerie)$/i.test(n));
   // Idées de formules : un plat avec une entrée, un dessert ou une boisson, nettement plus souvent ensemble que le hasard.
@@ -99,7 +99,7 @@ export async function simulateDish(inp: SimInput) {
   const f = o.fiches[inp.dish], c = o.calcs[inp.dish];
   const cost = f && c && !c.missing.length ? c.cost : null;
   const others = o.stats.list.filter((d) => d.category === stat.category && d.dish !== stat.dish).map((d) => ({ qty: d.qty, price: d.avgPrice, margin: o.calcs[d.dish] && !o.calcs[d.dish].missing.length && o.fiches[d.dish]?.lines.length ? o.calcs[d.dish].marginIn : null }));
-  const pairs = await pairsAnalysis(60).catch(() => null);
+  const pairs = await pairsAnalysis(60, { cachedOnly: true }).catch(() => null);
   const linked = pairs ? pairs.pairs.filter((p) => p.a === inp.dish || p.b === inp.dish).slice(0, 3).map((p) => ({ dish: p.a === inp.dish ? p.b : p.a, share: p.a === inp.dish ? p.confAB : p.confBA })) : [];
   return { dish: inp.dish, stat, ...simulate(stat, cost, f?.tvaIn ?? 10, others, inp), linked };
 }

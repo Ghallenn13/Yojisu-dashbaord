@@ -579,14 +579,15 @@ export function basketOf(orders: Json[]): Basket {
   return b;
 }
 /** Paniers jour par jour (gardés une fois la journée passée), additionnés sur la période. */
-export async function getBaskets(from: string, to: string): Promise<Basket & { days: number }> {
+/** `cachedOnly` : n'appelle pas Zelty, se contente des jours déjà en cache (réponse immédiate). */
+export async function getBaskets(from: string, to: string, opts: { cachedOnly?: boolean } = {}): Promise<Basket & { days: number }> {
   const todayIso = parisToday();
   const last = to < todayIso ? to : addDays(todayIso, -1);
   const list: string[] = [];
   for (let d = from; d <= last; d = addDays(d, 1)) list.push(d);
   const key = (d: string) => `zelty:basket:v1:${d}`;
   const saved = await kvGetMany<Basket>(list.map(key));
-  const missing = list.filter((d) => !saved[key(d)]);
+  const missing = opts.cachedOnly ? [] : list.filter((d) => !saved[key(d)]);
   for (let i = 0; i < missing.length; ) {
     const start = missing[i];
     let end = start;
